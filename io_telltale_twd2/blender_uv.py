@@ -29,12 +29,12 @@ CHANNEL_LABELS = ['UV1 (diffuse)', 'UV3 (ink / detail)', 'UV2', 'UV4']
 # channels in display order UV1, UV2, UV3, UV4
 DISPLAY_ORDER = [0, 2, 1, 3]
 
-# The Definitive Series numbers its layers in file order (TexCoord[0..3], the 3ds Max
-# importer's "Layer 1", "Layer 2" ...): the ink layer (channel 1) is UV2 there, and file
-# layer 2 is UV3. Channels (and so what is exported where) are the same in both games.
-TDS_LAYER_NAMES = ['UV1', 'UV2', 'UV3', 'UV4']
-TDS_CHANNEL_LABELS = ['UV1 (diffuse)', 'UV2 (ink / detail)', 'UV3', 'UV4']
-TDS_DISPLAY_ORDER = [0, 1, 2, 3]
+# The Definitive Series uses the same names: the ink layer (file layer 1, TexCoord[1], the 3ds
+# Max importer's "Layer 2") is UV3; file layer 2 is UV2 and starts as a copy of the ink layer
+# when the file has none (so UV2 shows layer 2 too); layer 3 is UV4.
+TDS_LAYER_NAMES = UV_LAYER_NAMES
+TDS_CHANNEL_LABELS = CHANNEL_LABELS
+TDS_DISPLAY_ORDER = DISPLAY_ORDER
 
 
 def is_tds_naming(me):

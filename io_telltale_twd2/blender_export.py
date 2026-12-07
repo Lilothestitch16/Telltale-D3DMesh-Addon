@@ -500,6 +500,9 @@ def export_d3dmesh(context, objects, path, arm_obj=None, apply_modifiers=True, m
         if uv_slots[ch] is None and ch > 0:
             given = [i for i, u in enumerate(R_uv[ch]) if u is not None]
             differs = bool(given) and np.abs(arr - np.concatenate(uv1_all)).max() > 1e-6
+            if differs and ch >= 2 and len(C_uv) > 1 and len(C_uv[1]) == len(arr) \
+                    and np.abs(arr - C_uv[1]).max() <= 1e-6:
+                differs = False          # a copy of the ink layer (as imported) is unused
             if (differs and add_uv_slots) or all_uv_layers:
                 slot = D.UV_CHANNEL_SLOT[ch]
                 m.components = list(m.components) + [(0, 0, 0)] * (12 - len(m.components))

@@ -171,16 +171,19 @@ def import_tds_mesh(context, path, resolver, armature=None, load_textures=True, 
     loop_v = np.zeros(len(me.loops), np.int32)
     me.loops.foreach_get('vertex_index', loop_v)
 
-    # UVs: the file's UV layer k is the add-on's channel k and is named UV<k+1> (as the file
-    # and the 3ds Max importer number them): 0 = UV1 (colour, normal map), 1 = UV2 (ink),
-    # 2 = UV3, 3 = UV4 when present. Missing ones start as copies of UV1
+    # UVs: the file's UV layer k is the add-on's channel k: 0 = UV1 (colour, normal map),
+    # 1 = UV3 (ink: TexCoord[1], the Max importer's "Layer 2"), 2 = UV2, 3 = UV4. A missing
+    # UV2 starts as a copy of the ink layer (it shows layer 2 too; written only if changed),
+    # a missing UV4 as a copy of UV1
     me['tt_uv_naming'] = 'DS'
     uv1 = v.get('uv0')
     if uv1 is not None:
         per = {k: v.get('uv%d' % k, uv1) for k in range(4)}
+        if 'uv2' not in v:
+            per[2] = v.get('uv1', uv1)
         obj_uv_layers = sorted(k for k in range(4) if 'uv%d' % k in v)
         from .blender_import import _want_uv
-        for ch in (0, 1, 2, 3):
+        for ch in (0, 2, 1, 3):
             if not _want_uv(ch, 'uv%d' % ch in v, uv24):
                 continue
             uv = per[ch]
@@ -588,7 +591,9 @@ def export_tds_mesh(context, objects, path, arm_obj=None, apply_modifiers=True,
         for k in range(4):
             uk = g['uvs'][k] if k < len(g['uvs']) else None
             if uk is not None and k:
-                has_uv[k] = has_uv[k] or not np.allclose(uk, u0, atol=1e-6)
+                ink = g['uvs'][1] if len(g['uvs']) > 1 else None
+                same_ink = k >= 2 and ink is not None and np.allclose(uk, ink, atol=1e-6)
+                has_uv[k] = has_uv[k] or not (np.allclose(uk, u0, atol=1e-6) or same_ink)
             C_uv[k].append(uk if uk is not None else u0)
         nvx = len(g['co'])
         V_w += g['weights']
@@ -616,11 +621,11 @@ def export_tds_mesh(context, objects, path, arm_obj=None, apply_modifiers=True,
     for k in write_uv:
         if k not in L0:
             m.add_uv_layer(k)
-            report('Added UV layer %d (%s) to the mesh' % (k, ('UV1', 'UV2', 'UV3', 'UV4')[k]))
+            report('Added UV layer %d (%s) to the mesh' % (k, ('UV1', 'UV3', 'UV2', 'UV4')[k]))
     for k in (2, 3):
         if has_uv[k] and k not in write_uv:
             report('%s differs from UV1 but the mesh has no UV layer for it (turn on "Add '
-                   'missing UV slots" to add one): not written' % ('UV1', 'UV2', 'UV3', 'UV4')[k])
+                   'missing UV slots" to add one): not written' % ('UV1', 'UV3', 'UV2', 'UV4')[k])
     C_grp = np.concatenate(C_grp)
     V_n2 = np.concatenate(V_n2)
     V_col = np.concatenate(V_col)

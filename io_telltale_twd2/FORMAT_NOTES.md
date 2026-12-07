@@ -250,15 +250,15 @@ Each vertex attribute has its own buffer.
 | 1 normal | 37 | 1 | second (smoothed) normal, as Season Two slot 8 |
 | 5 colour | 38 UN8x4 | 1 | RGB 0, alpha = per-vertex value |
 | 6 UV | 2 F32x2 | 0 | **UV1** |
-| 6 UV | 2 F32x2 | 1 | **UV2** (ink) |
+| 6 UV | 2 F32x2 | 1 | **UV3** (ink) |
 
 UV layers are attribute type 6 with a layer index, stored as plain floats (no scale pair). The game meshes have two;
-the add-on names the Definitive Series layers in file order, as the 3ds Max importer does ("Layer 1", "Layer 2"):
-layer 0 = UV1, 1 = **UV2 (ink)**, 2 = UV3, 3 = UV4. Season Two keeps its own numbering, where the ink slot 10 is UV3; the
-channels are the same, only the names differ. It reads layers 2 and 3 and can write them (an extra buffer of 8 bytes per vertex
+the add-on uses the Season Two names for both games: layer 0 = UV1, 1 = **UV3 (ink)** (the 3ds Max importer's "Layer 2"),
+2 = UV2, 3 = UV4. Without a layer 2 in the file, UV2 starts as a copy of the ink layer and is not written unless
+changed. It reads layers 2 and 3 and can write them (an extra buffer of 8 bytes per vertex
 each) and sets their mVertexStreams bits (layer k = bit 28 + k, inferred from layers 0 and 1 = bits 28 and 29),
 but whether the game reads them is untested. Checked on `sk54_kenny203_bodyNoLeftEyeballSlashed` from both
-games: the same two channels (Season Two slots 1 / 10 = UV1 / UV3, Definitive layers 0 / 1 = UV1 / UV2); the ink
+games: the same two channels (Season Two slots 1 / 10, Definitive layers 0 / 1, both UV1 / UV3); the ink
 layer differs from UV1 only on the body; an unchanged re-export keeps every (position, UV1, ink) combination.
 
 ## Definitive Series materials and material .prop
@@ -354,7 +354,7 @@ numpy (Blender has no Pillow).
 
 | Season Two | Definitive Series |
 |---|---|
-| slots 1 / 10 / 9 / 11 (UV1 / UV3 / UV2 / UV4) | UV layers 0 / 1 / 2 / 3 (UV1 / UV2 / UV3 / UV4) |
+| slots 1 / 10 / 9 / 11 (UV1 / UV3 / UV2 / UV4) | UV layers 0 / 1 / 2 / 3 (UV1 / UV3 / UV2 / UV4) |
 | slot 6 value | colour layer 1 alpha (averages 0.914 / 0.908 on the same mesh) |
 | slot 8 second normal | normal layer 1 |
 | triangle sets on bone palettes | batches per material (rigid / skinned), one bone list |

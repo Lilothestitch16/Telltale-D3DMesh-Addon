@@ -99,8 +99,8 @@ Textures already in the Definitive Series format are skipped.
 | Split | By Triangle Set | None / By Material / By Triangle Set |
 | Show all mesh variants (.prop) | off | Show every mesh variant a `.prop` lists (otherwise one per part) |
 | Properties only (.prop) | off | Load just the properties onto an Empty |
-| Extra UV layers | Always | The two layers the game meshes don't use (Season Two UV2 / UV4, Definitive Series UV3 / UV4). *Always*: make them (copies of UV1 where the file has none); *Only if in the file*: only when the mesh stores them; *Never*: UV1 and the ink layer only |
-| UV Layer 2 | Merged into the mesh | *Merged into the mesh*: layer 2 (the ink layer) stays a UV layer of the main object (UV2 for the Definitive Series, UV3 for Season Two). *Separate object*: also make a hidden `<name> (Layer 2)` copy that shows the textures through layer 2, like the 3ds Max importer (never exported) |
+| Extra UV layers | Always | UV2 and UV4, the layers the game meshes don't use. *Always*: make them (copies of UV1 where the file has none); *Only if in the file*: only when the mesh stores them; *Never*: UV1 and the ink layer only |
+| UV Layer 2 | Merged into the mesh | *Merged into the mesh*: layer 2 (the ink layer) stays the UV3 layer of the main object. *Separate object*: also make a hidden `<name> (Layer 2)` copy that shows the textures through layer 2, like the 3ds Max importer (never exported) |
 | Load textures | on | Build material previews from the `.d3dtx` files |
 | Save textures as | none | Also write the textures as **DDS** (game compression and mips), **PNG** and/or **TGA** (full size, with alpha) |
 | Texture folder | – | Where saved textures go; empty = `textures` next to the imported file |
@@ -130,30 +130,28 @@ Exports the active armature in the game of the imported `.skl`. An untouched ske
 
 ## UV layers
 
-Every mesh gets **UV1** and its ink layer, and by default the two unused layers too (import option *Extra UV layers*). They are listed in Object Data Properties → *Telltale TWD S2 UV Layers*.
+Every mesh gets **UV1** and **UV3** (the ink layer), and by default **UV2** and **UV4** too (import option *Extra UV layers*). They are listed in Object Data Properties → *Telltale TWD S2 UV Layers*:
 
-Each game is numbered its own way. Season Two follows Random Talking Bush's 3ds Max importer. The Definitive Series follows the file's layer order, which is also the 3ds Max importer's "Layer 1", "Layer 2" and so on. So the **ink layer is UV3 in Season Two and UV2 in the Definitive Series**:
+| Channel | Use | Season Two | Definitive Series |
+|---|---|---|---|
+| UV1 | colour and normal map | vertex slot 1 | layer 0 (`TexCoord[0]`) |
+| UV3 | ink (detail): the material's **UV3 (ink)** node | vertex slot 10 | layer 1 (`TexCoord[1]`, the 3ds Max importer's "Layer 2") |
+| UV2 | not used by the game meshes | vertex slot 9 | layer 2 |
+| UV4 | not used by the game meshes | vertex slot 11 | layer 3 |
 
-| Use | Season Two | Definitive Series |
-|---|---|---|
-| colour and normal map | **UV1** = vertex slot 1 | **UV1** = layer 0 (`TexCoord[0]`) |
-| ink (detail) | **UV3** = vertex slot 10 | **UV2** = layer 1 (`TexCoord[1]`) |
-| not used by the game meshes | **UV2** = vertex slot 9 | **UV3** = layer 2 |
-| not used by the game meshes | **UV4** = vertex slot 11 | **UV4** = layer 3 |
-
-Converting between the games keeps the *use*: a Definitive Series mesh's UV2 (ink) is written to Season Two's slot 10, and the other way round. Meshes imported with versions before 1.29 keep their layer names; what each layer exports as is stored on the mesh.
+For Definitive Series meshes without a layer 2 (all the game's), **UV2 starts as a copy of the ink layer**, so it shows layer 2 too. That copy is never written to the file unless you change it, and the same goes for a UV2 or UV4 that is a copy of UV1.
 
 **UV Layer 2.** By default layer 2 (the Definitive Series' `TexCoord[1]`, Season Two's slot 10) is **merged into the mesh**: it is the main object's UV3 layer, and there is no extra object.
 
 With the import option **UV Layer 2: Separate object** you also get a hidden `<name> (Layer 2)` object, like the 3ds Max importer. Show it from the Outliner.
 - Its `(Layer 2)` materials read every texture through layer 2, so you can see what the ink layer covers. On `sk54_kenny203_bodyNoLeftEyeballSlashed` the slash differs; on `sk54_kenny202` the two layers are identical.
 - It is rigged like the mesh but is never exported.
-- UV edits on it are merged back into the mesh's ink layer on export (export option **Merge UV Layer 2**, on by default).
-- **Merge UV Layer 2** in the UV panel folds it into the main object at any time: its UVs become the ink layer and the separate object is deleted.
+- UV edits on it are merged back into the mesh's UV3 on export (export option **Merge UV Layer 2**, on by default).
+- **Merge UV Layer 2** in the UV panel folds it into the main object at any time: its UVs become UV3 and the separate object is deleted.
 
 Corners are matched exactly across split parts. Only UVs are merged; corners whose geometry changed after import keep their own ink-layer UVs, and you get a warning.
 
-Channels a file doesn't have start as copies of UV1 (with *Extra UV layers: Always*); with *Only if in the file* or *Never* they are left out, and **Add UV1-UV4 Layers** in the panel adds them later. On export UV1 and the ink layer are always written; the other two only when the mesh has their slot, when edited with *Add missing UV slots*, or always with *Write UV1-UV4*. In the panel you can pick which Blender layer exports as each channel, **Restore Detail Layer** (rebuild the ink layer from the original file), **Create ink layer from UV1** and **Auto Assign**. Tiling UVs are fine.
+Channels a file doesn't have start as copies of UV1 (with *Extra UV layers: Always*); with *Only if in the file* or *Never* they are left out, and **Add UV1-UV4 Layers** in the panel adds them later. On export UV1 and UV3 are always written; UV2 / UV4 only when the mesh has their slot, when edited with *Add missing UV slots*, or always with *Write UV1-UV4*. In the panel you can pick which Blender layer exports as each channel, **Restore Detail Layer** (rebuild UV3 from the original file), **Create UV3 (ink) from UV1** and **Auto Assign**. Tiling UVs are fine.
 
 ## Materials
 

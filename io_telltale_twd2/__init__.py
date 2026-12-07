@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Telltale TWD Season Two / Definitive Series (.d3dmesh / .skl)",
     "author": "Claude",
-    "version": (1, 29, 0),
+    "version": (1, 30, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export",
     "description": "Import and export meshes, skeletons and .prop files from Telltale's The Walking Dead: Season Two and The Telltale Definitive Series",
@@ -166,9 +166,9 @@ class TTWD2_OT_import(Operator, ImportHelper):
         default=False)
     import_uv24: EnumProperty(
         name="Extra UV layers",
-        description="Whether to make the two UV layers the game meshes don't use: UV2 / UV4 "
-                    "for Season Two, UV3 / UV4 for the Definitive Series (where the ink layer "
-                    "is UV2). They hold data only in meshes made with them",
+        description="Whether to make UV2 and UV4, the UV layers the game meshes don't use "
+                    "(the ink layer is UV3 in both games). They hold data only in meshes made "
+                    "with them",
         items=[('COPY', "Always", "Make them; where the mesh has none they start as "
                                   "copies of UV1 (not written on export unless changed)"),
                ('FILE', "Only if in the file", "Make them only when the mesh has them"),
