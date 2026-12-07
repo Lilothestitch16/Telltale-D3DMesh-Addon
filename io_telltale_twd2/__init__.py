@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Telltale TWD Season Two / Definitive Series (.d3dmesh / .skl)",
     "author": "Claude",
-    "version": (1, 30, 0),
+    "version": (1, 31, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export",
     "description": "Import and export meshes, skeletons and .prop files from Telltale's The Walking Dead: Season Two and The Telltale Definitive Series",
@@ -429,7 +429,7 @@ class TTWD2_OT_export_mesh(Operator, ExportHelper):
                     "Only layers that differ from UV1 are written. The game meshes only use UV1 "
                     "and UV3, so whether the games read UV2 / UV4 is untested")
     bake_new_textures: BoolProperty(
-        name="Move new textures into the mesh's own", default=True,
+        name="Move new textures into the mesh's own", default=False,
         description="Parts that use textures the original mesh did not (e.g. Luke's jeans on "
                     "Kenny) are moved onto the mesh's own textures, in space no longer used "
                     "(e.g. Kenny's deleted legs): their pixels are copied into edited copies of "

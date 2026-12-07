@@ -61,7 +61,7 @@ An unedited mesh exports with the game's own layout, sets, palettes and bounds. 
 1. Import both meshes; delete what you replace (Kenny's legs), move the new part in place, bind it to the target's armature.
 2. Export over the target mesh name.
 
-With **Move new textures into the mesh's own** (on by default) the part is baked into the target's textures: placed in the free space, its colour, ink and normal-map pixels copied in, and the edited textures (e.g. `sk54_kenny202_body.d3dtx`, `_detail`, `_nm`) written next to the mesh. **Ship them with the mesh.** If a part can't be baked (no room, tiling UVs, textures not found) it keeps its own material, and its textures are copied (Definitive Series: converted) next to the mesh.
+With **Move new textures into the mesh's own** (off by default; turn it on in the export options) the part is baked into the target's textures: placed in the free space, its colour, ink and normal-map pixels copied in, and the edited textures (e.g. `sk54_kenny202_body.d3dtx`, `_detail`, `_nm`) written next to the mesh. **Ship them with the mesh.** If a part can't be baked (no room, tiling UVs, textures not found) it keeps its own material, and its textures are copied (Definitive Series: converted) next to the mesh.
 
 ### The Definitive Series
 Files are recognised automatically. Materials come from the copies stored in the mesh and are named after their material `.prop`; transparency (hair cards, the eye cover) comes from the colour texture; ink maps are white on black and the preview inverts them. On export the original mesh is the template: its materials and unknown data are kept, and geometry, draw batches, edge adjacency, bounds and bone list are rebuilt. A new material, or a game material whose textures you changed, gets its material `.prop` written next to the mesh (*Write material .prop files*): ship it too.
@@ -120,7 +120,7 @@ Textures already in the Definitive Series format are skipped.
 | Template .d3dmesh | – | A mesh of the chosen game, for writing the other game's objects |
 | Write UV1-UV4 | off | Always write all four UV channels, adding the slots / layers the mesh lacks |
 | Add missing UV slots | off | Write an edited UV2 / UV4 even if the mesh has no slot for it |
-| Move new textures into the mesh's own | on | Bake parts with new textures into the target's textures |
+| Move new textures into the mesh's own | off | Bake parts with new textures into the target's textures |
 | Write material .prop files | on | Definitive Series: write the `.prop` of new / changed materials |
 | Copy textures | New ones | Copy (or convert) textures next to the mesh: New ones / All / None |
 | Texture folder | – | Extra folder to search for `.d3dtx` files |
@@ -181,7 +181,7 @@ The node tree is a Principled-BSDF **preview** (colour × tint × ink, Telltale 
 
 | Symptom | Fix |
 |---|---|
-| A part from another character is black in game (Season Two) | Keep *Move new textures into the mesh's own* on, delete the replaced part first, ship the edited textures |
+| A part from another character is black in game (Season Two) | Turn on *Move new textures into the mesh's own*, delete the replaced part first, ship the edited textures |
 | Export says the part could not be baked | Free some texture space (delete what it replaces) or keep its own textures (*Copy textures*) |
 | Materials are plain / names show as `0x…` | Put the `.d3dtx` files and HashDB files next to the mesh |
 | Hair or eyes black (Definitive Series) | Re-import with the current version and the textures next to the mesh (`*_hair_alpha`, `sk_wdSharedParts_eyesCover`, `env_generic_detail`) |
