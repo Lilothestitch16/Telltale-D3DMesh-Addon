@@ -186,6 +186,20 @@ Tested on: `sk54_kenny202`, all `sk54_kenny203` body/head variants, `sk54_luke_b
 
 This is a community tool for personal/modding use. It is not affiliated with Telltale Games or Skybound Games; you must supply your own legally obtained game files.
 
+## In Game Previews
+
+<img width="1920" height="1080" alt="20261207004847_1" src="https://github.com/user-attachments/assets/a601a4c6-ba4c-40d0-8d4f-2ceb25f70f4a" />
+<img width="1920" height="1080" alt="20261207010533_1" src="https://github.com/user-attachments/assets/f0cb9b2a-9b9a-4db0-9c5a-ab6d4bac735d" />
+<img width="1920" height="1080" alt="20261207011122_1" src="https://github.com/user-attachments/assets/0252f1dc-03fb-4343-a029-336ff1c67fd2" />
+<img width="1920" height="1080" alt="20261207015144_3" src="https://github.com/user-attachments/assets/6623e26f-dbfc-4b35-9fb5-09fb539411df" />
+<img width="1920" height="1080" alt="20261207020011_1" src="https://github.com/user-attachments/assets/d20ca738-7ff7-44de-9295-4e27ab807789" />
+<img width="1920" height="1080" alt="20261207020040_1" src="https://github.com/user-attachments/assets/042d302b-2037-434d-a0c7-f8cc66297332" />
+<img width="1920" height="1080" alt="20261207020940_2" src="https://github.com/user-attachments/assets/d03546c0-5a23-4bd1-b70c-a5f98c45017a" />
+
+## Blender Previews
+
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/70b2b85a-d57a-4b02-8b1b-c4ba8bd61bcc" />
+
 ## Contributors
 
 Special thanks to everyone who helped with this project:
