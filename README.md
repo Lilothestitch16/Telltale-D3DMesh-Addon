@@ -1,2 +1,185 @@
-# Telltale-D3DMesh-Addon
-A Blender Python that let's you import and export .d3dmesh, .skl, and .prop files from Telltale Games.
+# The Walking Dead: Season Two / The Telltale Definitive Series – .d3dmesh / .skl / .prop / .d3dtx (Blender Add-on)
+
+Imports and exports Telltale character files from *The Walking Dead: Season Two* ("5VSM") and *The Walking Dead: The Telltale Definitive Series* ("6VSM") straight in Blender – no other tools needed.
+
+- Meshes (`.d3dmesh`) with normals, all four UV channels (UV1–UV4), bone weights and materials
+- Skeletons (`.skl`), written back byte for byte when unchanged
+- Character and material properties (`.prop`) with a full editor
+- Textures (`.d3dtx`) for the material preview, saved as **DDS / PNG / TGA** on request
+- Optional **split by material / triangle set**
+- **Either game's format on export**, and a **Season Two → Definitive Series `.d3dtx` converter**
+- **Baking**: parts that use another character's textures are moved into the target's own textures, so they don't render black in game
+
+Package: `io_telltale_twd2.zip` (Blender 4.2+, developed and tested against Blender 5.1). Needs only numpy, which Blender ships.
+
+---
+
+## Installation
+
+1. Blender → **Edit → Preferences → Get Extensions** (or **Add-ons**) → the drop-down arrow → *Install from Disk…*
+2. Pick `io_telltale_twd2.zip` and enable **Telltale TWD Season Two / Definitive Series**.
+3. Entries appear under **File → Import** and **File → Export**:
+   - **Import → Telltale TWD S2 / Definitive Series (.d3dmesh/.skl/.prop)** – meshes, skeletons, characters
+   - **Export → Telltale TWD S2 / Definitive Mesh (.d3dmesh)**
+   - **Export → Telltale TWD S2 / Definitive Skeleton (.skl)**
+   - **Export → Telltale TWD S2 Properties (.prop)**
+   - **Export → Telltale .d3dtx: Season Two to Definitive Series** – the texture converter
+
+`.d3dmesh`, `.skl` and `.prop` files can also be dragged into the 3D view.
+
+## What you need
+
+The add-on reads the game files you extracted. Keep a character's files together:
+
+| You provide | Used for |
+|---|---|
+| The `.d3dmesh` (and its `.skl` with the same name) | Geometry and skeleton; the `.skl` is imported automatically |
+| `.d3dtx` textures in the same folder | Material preview, baking, texture saving / conversion. Without them materials are plain |
+| `.prop` files (optional) | Characters (skeleton + all meshes in one go); in the Definitive Series, material names |
+| HashDB files (optional) | Bone, texture and key names. Some are bundled; more can sit next to the mesh or in the folder set in the add-on preferences |
+
+Unknown names show as `0x<hash>`; leave them as they are and they export back to the same hash.
+
+## Usage
+
+### Characters and meshes
+1. *File → Import → Telltale TWD S2 / Definitive Series*.
+2. Select one or more `.d3dmesh` files (or a character `.prop`) and import.
+
+You get the mesh, an armature, vertex groups with the bone weights, materials with the textures, and UV layers **UV1–UV4**. If an armature is active, meshes bind to it instead (select a body and a head together to load both onto one skeleton).
+
+**Split the mesh:** set **Split** to *By Material* (one object per material: body, head, hair cap, eyes, mouth…) or *By Triangle Set* (one object per piece the game draws). Parts keep their weights, UVs, normals and materials and stay bound to the skeleton. Selecting any part on export brings the others along.
+
+### Exporting meshes
+*File → Export → Telltale TWD S2 / Definitive Mesh*. Name the file after the mesh you are replacing (e.g. `sk54_kenny202.d3dmesh`): every visible part imported from that mesh is included, so selecting only a new piece can't drop the rest. Hide a part to leave it out.
+
+An unedited mesh exports with the game's own layout, sets, palettes and bounds. Faces from the game file go back into their original sets; new objects get new ones.
+
+### Putting one character's parts on another (e.g. Luke's jeans on Kenny)
+1. Import both meshes; delete what you replace (Kenny's legs), move the new part in place, bind it to the target's armature.
+2. Export over the target mesh name.
+
+With **Move new textures into the mesh's own** (on by default) the part is baked into the target's textures: placed in the free space, its colour, ink and normal-map pixels copied in, and the edited textures (e.g. `sk54_kenny202_body.d3dtx`, `_detail`, `_nm`) written next to the mesh. **Ship them with the mesh.** If a part can't be baked (no room, tiling UVs, textures not found) it keeps its own material, and its textures are copied (Definitive Series: converted) next to the mesh.
+
+### The Definitive Series
+Files are recognised automatically. Materials come from the copies stored in the mesh and are named after their material `.prop`; transparency (hair cards, the eye cover) comes from the colour texture; ink maps are white on black and the preview inverts them. On export the original mesh is the template: its materials and unknown data are kept, and geometry, draw batches, edge adjacency, bounds and bone list are rebuilt. A new material, or a game material whose textures you changed, gets its material `.prop` written next to the mesh (*Write material .prop files*): ship it too.
+
+### Writing the other game's format
+Set **Game** to *Season Two* or *Definitive Series* and **Template .d3dmesh** to a mesh of that game (e.g. the Definitive Series `sk54_kenny202.d3dmesh`). Materials whose colour texture matches one of the template's become that material. Season Two can't read Definitive Series textures; Season Two textures are converted on Definitive Series export.
+
+### Character and material properties (.prop)
+Import a character `.prop` to get its skeleton and every mesh it lists, or tick *Properties only*. Edit it in **Object Properties → Telltale .prop**: add, remove, rename, retype and reorder properties, edit values (numbers, colours, vectors, file names, animation/chore, lists), set parents, and **Update File References** to point the `.prop` at the armature and meshes. Definitive Series material props open with named texture keys (*Material - Diffuse Texture* …); their compiled shader data is kept as it is. Export with **Export → Telltale TWD S2 Properties**; an unedited `.prop` is written back byte for byte.
+
+### Textures on their own
+**Export → Telltale .d3dtx: Season Two to Definitive Series** converts one or more Season Two textures (multi-select works) into the Definitive Series format with mip maps, by default into a `definitive` folder next to them.
+
+| Option | Default | Meaning |
+|---|---|---|
+| Texture kind | Automatic | From the name: `_nm` normal map, `_detail` ink, `_spec` specular, else colour (DXT5 with transparency if the picture has any) |
+| Invert ink maps | on | Season Two ink is black on white, the Definitive Series white on black |
+| Output folder | – | Empty = `definitive` next to the textures |
+| Template .d3dtx | – | A Definitive Series texture to copy settings from instead of the built-in ones |
+
+Textures already in the Definitive Series format are skipped.
+
+## Options
+
+### Import
+
+| Option | Default | Meaning |
+|---|---|---|
+| Import matching skeleton | on | Import the `.skl` with the mesh's name and bind to it |
+| Bind to selected armature | on | Use the active armature instead |
+| Point bones at children | on | Bones face their children for posing; the game axes are restored on export |
+| Split | None | None / By Material / By Triangle Set |
+| Show all mesh variants (.prop) | off | Show every mesh variant a `.prop` lists (otherwise one per part) |
+| Properties only (.prop) | off | Load just the properties onto an Empty |
+| Load textures | on | Build material previews from the `.d3dtx` files |
+| Save textures as | none | Also write the textures as **DDS** (game compression and mips), **PNG** and/or **TGA** (full size, with alpha) |
+| Texture folder | – | Where saved textures go; empty = `textures` next to the imported file |
+
+### Mesh export
+
+| Option | Default | Meaning |
+|---|---|---|
+| Selected only | on | Export the selected meshes (plus the parts below) |
+| Include all parts of the target mesh | on | Also export visible parts of the mesh you are writing over |
+| Include split parts | on | Also export the other parts of a split import |
+| Keep objects separate | on | New objects get their own triangle sets |
+| Apply modifiers | on | Except Armature |
+| Max bones per palette | 64 | Season Two skinning palettes |
+| Game | Automatic | Automatic / Season Two / Definitive Series |
+| Template .d3dmesh | – | A mesh of the chosen game, for writing the other game's objects |
+| Write UV1-UV4 | off | Always write all four UV channels, adding the slots / layers the mesh lacks |
+| Add missing UV slots | off | Write an edited UV2 / UV4 even if the mesh has no slot for it |
+| Move new textures into the mesh's own | on | Bake parts with new textures into the target's textures |
+| Write material .prop files | on | Definitive Series: write the `.prop` of new / changed materials |
+| Copy textures | New ones | Copy (or convert) textures next to the mesh: New ones / All / None |
+| Texture folder | – | Extra folder to search for `.d3dtx` files |
+
+### Skeleton export
+Exports the active armature in the game of the imported `.skl`. An untouched skeleton is written back byte for byte; new bones get groups and limits copied from their parent.
+
+## UV layers
+
+Every mesh gets **UV1, UV2, UV3, UV4** (Object Data Properties → *Telltale TWD S2 UV Layers*):
+
+| Channel | Use | Season Two | Definitive Series |
+|---|---|---|---|
+| UV1 | colour and normal map | vertex slot 1 | UV layer 0 |
+| UV3 | ink (detail) | vertex slot 10 | UV layer 1 |
+| UV2 | not used by the game meshes | vertex slot 9 | UV layer 2 |
+| UV4 | not used by the game meshes | vertex slot 11 | UV layer 3 |
+
+Channels a file doesn't have start as copies of UV1. On export UV1 and UV3 are always written; UV2 / UV4 only when the mesh has their slot, when edited with *Add missing UV slots*, or always with *Write UV1-UV4*. In the panel you can pick which Blender layer exports as each channel, **Restore Detail Layer** (rebuild UV3 from the original file), **Create UV3 (ink) from UV1** and **Auto Assign**. Tiling UVs are fine.
+
+## Materials
+
+Each Blender material is one game material; **Material Properties → Telltale TWD S2** edits it:
+
+| Setting | Game data |
+|---|---|
+| Diffuse / Normal Map / Detail (Ink) | the material's textures (names without `.d3dtx`); **Swap texture…** lists alternatives of the same kind (bloody, tears, other eye colours…) |
+| Tint, Normal Strength, Specular | Season Two material parameters |
+| Alpha: Opaque / Blended, Alpha Threshold | transparency (Season Two: in the material; Definitive Series: read from the texture) |
+| Material .prop | Definitive Series: the material's name; change it to export as a new material |
+| Inverted ink | Definitive Series ink maps (white on black) |
+
+The node tree is a Principled-BSDF **preview** (colour × tint × ink, Telltale normal maps unpacked, alpha for hair cards). It is not the game's cel shader, and editing nodes by hand has no effect on export. **Ink Preview** (Show Ink, Strength, Boldness) applies to all materials.
+
+## Limitations
+
+- **Material preview is approximate** – not the game's toon shading.
+- **Baking needs free texture space** – delete the part being replaced first; shared textures (`sk_wdSharedParts_*`) and tiling UVs are never used as hosts. Edited host textures replace the originals for every mesh that uses them.
+- **UV2 / UV4** can be written, but whether either game reads them is untested.
+- **Definitive Series meshes with several LODs** were not seen; only LOD 0 is exported.
+- **65535 vertices** per mesh (16-bit indices). Every vertex of a skinned mesh needs a bone weight (unweighted ones go to the root bone, with a warning).
+- **Bones missing from the target skeleton** (e.g. Luke's 34 face bones on Kenny) are dropped from a part's weights.
+- No animations (`.anm`, `.chore`) and no scenes.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| A part from another character is black in game (Season Two) | Keep *Move new textures into the mesh's own* on, delete the replaced part first, ship the edited textures |
+| Export says the part could not be baked | Free some texture space (delete what it replaces) or keep its own textures (*Copy textures*) |
+| Materials are plain / names show as `0x…` | Put the `.d3dtx` files and HashDB files next to the mesh |
+| Hair or eyes black (Definitive Series) | Re-import with the current version and the textures next to the mesh (`*_hair_alpha`, `sk_wdSharedParts_eyesCover`, `env_generic_detail`) |
+| Definitive Series export: "No Definitive Series mesh to use as a template" | Import the original mesh first, or set *Template .d3dmesh* |
+| "The template is a Season Two mesh" (or the reverse) | Pick a template of the game set in *Game* |
+| Exported file much smaller than the original | A part was hidden or not selected; check the report's object list |
+
+Messages appear in the status bar and in Window → Toggle System Console.
+
+## Notes
+
+Reverse-engineering notes (container, hashes, both games' mesh / skeleton / texture / `.prop` layouts, UV channels, material names, transparency, ink, baking) are in `FORMAT_NOTES.md`.
+
+Tested on: `sk54_kenny202`, all `sk54_kenny203` body/head variants, `sk54_luke_body`, their skeletons and `.prop` files (Season Two), and `sk54_kenny202`, `sk54_luke_body`, `sk54_kenny203_bodyNoLeftEyeballSlashed`, their skeletons and seven `.prop` files (Definitive Series). Round trips are checked in Blender; in-game results depend on your mod setup.
+
+This is a community tool for personal/modding use. It is not affiliated with Telltale Games or Skybound Games; you must supply your own legally obtained game files.
+## Contributors
+
+Special thanks to everyone who helped with this project:
+
+- **TelltaleGames_D3DMesh** by [RandomTBush](https://github.com/RandomTBush)
