@@ -14,6 +14,11 @@ index, then an i32 mirror-bone index; resource groups are (u64 name hash, f32 we
     block bone constraints (preserved as raw bytes),
     u32 flags
 Positions are in the parent's space, Y-up, metres.
+
+Engine names (Skeleton / SkeletonEntry): mJointName, mParentName, mParentIndex, [Definitive:
+mMirrorBoneName, mMirrorBoneIndex], mLocalPos, mLocalQuat, mRestXform (Transform, 32 bytes),
+mGlobalTranslationScale, mLocalTranslationScale, mAnimTranslationScale,
+mResourceGroupMembership, mBoneConstraints (48 bytes: mBoneType, mHingeAxis, 3 x TRange<float> mAxisRange), mFlags.
 """
 import math
 import struct
@@ -39,6 +44,7 @@ GROUP_NAMES_LIST = [
 GROUP_NAMES = {crc64(n): n for n in GROUP_NAMES_LIST}
 
 _PI = math.pi
+# BoneConstraints: size, mBoneType 1, mHingeAxis (0, 1, 0), mAxisRange 3 x TRange<float> (-pi, pi)
 DEFAULT_CONSTRAINT = struct.pack('<IIIfI', 0x30, 1, 0, 1.0, 0) + \
     struct.pack('<I6f', 0x1c, -_PI, _PI, -_PI, _PI, -_PI, _PI)
 DEFAULT_XFORM = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
@@ -59,6 +65,22 @@ class Bone:
         self.flags = 0
         self.mirror_hash = None           # Definitive Series only (None = own hash)
         self.mirror_index = 0             # Definitive Series only
+
+
+def _bone_constraints(self):
+    """mBoneConstraints: block (u32 size 48), u32 mBoneType, Vector3 mHingeAxis, block (u32
+    size 28) of 3 x TRange<float> mAxisRange (min, max in radians, x / y / z). Returns a dict,
+    or the raw hex for any other layout."""
+    c = self.constraint
+    if len(c) == 48 and struct.unpack_from('<I', c, 20)[0] == 28:
+        t, hx, hy, hz = struct.unpack_from('<I3f', c, 4)
+        r = struct.unpack_from('<6f', c, 24)
+        return {'mBoneType': t, 'mHingeAxis': [hx, hy, hz],
+                'mAxisRange': [{'min': r[2 * k], 'max': r[2 * k + 1]} for k in range(3)]}
+    return {'raw': c.hex()}
+
+
+Bone.constraints = _bone_constraints
 
 
 class Skeleton:

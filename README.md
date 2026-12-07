@@ -9,6 +9,8 @@ Imports and exports Telltale character files from *The Walking Dead: Season Two*
 - Optional **split by material / triangle set**
 - **Either game's format on export**, and a **Season Two → Definitive Series `.d3dtx` converter**
 - **Baking**: parts that use another character's textures are moved into the target's own textures, so they don't render black in game
+- **JSON dump** of Definitive Series `.d3dmesh` and both games' `.skl` with the engine's field names, for inspecting and comparing files
+- **Definitive Series meshes parsed field by field** with the engine's own names (`TelltaleD3DMeshHeaderV55`, `T3MeshLOD`, `T3MeshBatch`, `T3MeshEffectPreload` …) and every vertex format (`GFXPlatformFormat`) read and written generically
 
 Package: `io_telltale_twd2.zip` (Blender 4.2+, developed and tested against Blender 5.1). Needs only numpy, which Blender ships.
 
@@ -67,6 +69,9 @@ Files are recognised automatically. Materials come from the copies stored in the
 ### Writing the other game's format
 Set **Game** to *Season Two* or *Definitive Series* and **Template .d3dmesh** to a mesh of that game (e.g. the Definitive Series `sk54_kenny202.d3dmesh`). Materials whose colour texture matches one of the template's become that material. Season Two can't read Definitive Series textures; Season Two textures are converted on Definitive Series export.
 
+### Inspecting files (JSON)
+**Export → Telltale Definitive .d3dmesh / .skl header (.json)** writes `<file>.json` next to each selected file (multi-select works). It uses the engine's field names and the same layout as the C++ tool's JSON: `metaHeader`, then `d3dmeshHeader` or `skeleton`. Bone, texture and type names are resolved where the HashDB or a known type name gives one. **Include vertex data** adds `d3dmeshData`, which holds the index buffers and the decoded positions, normals, weights, colours and UVs. `bytesLeftInFile` is 0 when every byte was accounted for. Meshes must be Definitive Series; skeletons can be from either game.
+
 ### Character and material properties (.prop)
 Import a character `.prop` to get its skeleton and every mesh it lists, or tick *Properties only*. Edit it in **Object Properties → Telltale .prop**: add, remove, rename, retype and reorder properties, edit values (numbers, colours, vectors, file names, animation/chore, lists), set parents, and **Update File References** to point the `.prop` at the armature and meshes. Definitive Series material props open with named texture keys (*Material - Diffuse Texture* …); their compiled shader data is kept as it is. Export with **Export → Telltale TWD S2 Properties**; an unedited `.prop` is written back byte for byte.
 
@@ -94,6 +99,7 @@ Textures already in the Definitive Series format are skipped.
 | Split | None | None / By Material / By Triangle Set |
 | Show all mesh variants (.prop) | off | Show every mesh variant a `.prop` lists (otherwise one per part) |
 | Properties only (.prop) | off | Load just the properties onto an Empty |
+| UV2 / UV4 | Always | *Always*: make UV2 and UV4 (copies of UV1 where the file has none); *Only if in the file*: only when the mesh stores them; *Never*: UV1 and UV3 only |
 | Load textures | on | Build material previews from the `.d3dtx` files |
 | Save textures as | none | Also write the textures as **DDS** (game compression and mips), **PNG** and/or **TGA** (full size, with alpha) |
 | Texture folder | – | Where saved textures go; empty = `textures` next to the imported file |
@@ -122,7 +128,7 @@ Exports the active armature in the game of the imported `.skl`. An untouched ske
 
 ## UV layers
 
-Every mesh gets **UV1, UV2, UV3, UV4** (Object Data Properties → *Telltale TWD S2 UV Layers*):
+Every mesh gets **UV1** and **UV3**, and by default **UV2** and **UV4** too (import option *UV2 / UV4*). They are listed in Object Data Properties → *Telltale TWD S2 UV Layers*:
 
 | Channel | Use | Season Two | Definitive Series |
 |---|---|---|---|
@@ -131,7 +137,7 @@ Every mesh gets **UV1, UV2, UV3, UV4** (Object Data Properties → *Telltale TWD
 | UV2 | not used by the game meshes | vertex slot 9 | UV layer 2 |
 | UV4 | not used by the game meshes | vertex slot 11 | UV layer 3 |
 
-Channels a file doesn't have start as copies of UV1. On export UV1 and UV3 are always written; UV2 / UV4 only when the mesh has their slot, when edited with *Add missing UV slots*, or always with *Write UV1-UV4*. In the panel you can pick which Blender layer exports as each channel, **Restore Detail Layer** (rebuild UV3 from the original file), **Create UV3 (ink) from UV1** and **Auto Assign**. Tiling UVs are fine.
+Channels a file doesn't have start as copies of UV1 (with *UV2 / UV4: Always*); with *Only if in the file* or *Never* they are left out, and **Add UV1-UV4 Layers** in the panel adds them later. On export UV1 and UV3 are always written; UV2 / UV4 only when the mesh has their slot, when edited with *Add missing UV slots*, or always with *Write UV1-UV4*. In the panel you can pick which Blender layer exports as each channel, **Restore Detail Layer** (rebuild UV3 from the original file), **Create UV3 (ink) from UV1** and **Auto Assign**. Tiling UVs are fine.
 
 ## Materials
 
@@ -167,17 +173,19 @@ The node tree is a Principled-BSDF **preview** (colour × tint × ink, Telltale 
 | Hair or eyes black (Definitive Series) | Re-import with the current version and the textures next to the mesh (`*_hair_alpha`, `sk_wdSharedParts_eyesCover`, `env_generic_detail`) |
 | Definitive Series export: "No Definitive Series mesh to use as a template" | Import the original mesh first, or set *Template .d3dmesh* |
 | "The template is a Season Two mesh" (or the reverse) | Pick a template of the game set in *Game* |
+| "A material uses a shader this mesh does not preload" (Definitive Series) | Use a material of the same kind as the mesh's own (e.g. skin on a body mesh); the eye material only works on meshes that already have eyes |
 | Exported file much smaller than the original | A part was hidden or not selected; check the report's object list |
 
 Messages appear in the status bar and in Window → Toggle System Console.
 
 ## Notes
 
-Reverse-engineering notes (container, hashes, both games' mesh / skeleton / texture / `.prop` layouts, UV channels, material names, transparency, ink, baking) are in `FORMAT_NOTES.md`.
+Reverse-engineering notes (container, hashes, Definitive Series header fields by their engine names, both games' mesh / skeleton / texture / `.prop` layouts, UV channels, material names, transparency, ink, baking) are in `FORMAT_NOTES.md`.
 
 Tested on: `sk54_kenny202`, all `sk54_kenny203` body/head variants, `sk54_luke_body`, their skeletons and `.prop` files (Season Two), and `sk54_kenny202`, `sk54_luke_body`, `sk54_kenny203_bodyNoLeftEyeballSlashed`, their skeletons and seven `.prop` files (Definitive Series). Round trips are checked in Blender; in-game results depend on your mod setup.
 
 This is a community tool for personal/modding use. It is not affiliated with Telltale Games or Skybound Games; you must supply your own legally obtained game files.
+
 ## Contributors
 
 Special thanks to everyone who helped with this project:

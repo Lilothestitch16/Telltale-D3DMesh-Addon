@@ -14,17 +14,23 @@ why parts render black (baking) · cross-game mapping · what is still unknown.
 
 ## Container (MSV5 / MSV6)
 
+Engine names from `TelltaleMetaHeaderVersion6`:
+
 | Field | Layout |
 |---|---|
-| magic | `5VSM` (Season Two) or `6VSM` (Definitive Series) |
-| default section size | u32 |
-| debug section size | u32 (0) |
-| async section size | u32 (mesh buffers / texture pixels) |
-| class count | u32 N |
-| classes | N x (u64 hash of the type name, u32 version CRC) |
+| mMetaStreamVersion | `5VSM` (Season Two) or `6VSM` (Definitive Series) |
+| mDefaultSectionChunkSize | u32 |
+| mDebugSectionChunkSize | u32 (0) |
+| mAsyncSectionChunkSize | u32 (mesh buffers / texture pixels) |
+| mClassNamesLength | u32 N |
+| mClassNames | N x (u64 CRC-64 of the type name, u32 version CRC) |
 
-The default section follows the class table; the async section follows the default section. Type names are hashed
-lower-case (`crc64("propertyset")`, `crc64("t3materialdata")`, ...). A *block* below is a u32 byte count that
+The default section follows the class table; the async section follows the default section; meta header + the three
+sizes = the file length (the add-on's JSON dump reports any difference as `bytesLeftInFile`, always 0 for the
+samples). Type names are hashed case-insensitively as the bare name: `crc64("D3DMesh")`, `crc64("PropertySet")`,
+`crc64("T3MeshData")`, `crc64("Skeleton::Entry")`, `crc64("TRange<float>")`, `crc64("GFXPlatformAttributeParams")`,
+`crc64("T3MaterialPassData")` ... 30 of the 32 types in the sample meshes and skeletons are identified this way;
+two (`baf342c1fc31c370` in meshes, `86dd6fdd80394ab3` in skeletons) are not. A *block* below is a u32 byte count that
 includes itself, then the data.
 
 ## Hashes
@@ -113,10 +119,17 @@ the async section, which holds the mips in the same order, in standard BCn block
 
 Season Two bone: u64 name hash, u64 parent hash, i32 parent index, 3 f32 local position, 4 f32 local rotation
 (x, y, z, w), block transform (identity), 9 f32 translation scales, block resource groups (u32 n, n x (String,
-f32)), block constraint (*kept*), u32 flags. Positions are parent-relative, Y-up, metres.
+f32)), block bone constraints (below), u32 flags. Positions are parent-relative, Y-up, metres.
 
 The Definitive Series adds, after the parent index, **u64 mirror-bone hash and i32 mirror-bone index**, and stores
-resource groups as (u64 hash, f32) instead of (String, f32); `crc64("AG_Root")` matches. Both versions round-trip
+resource groups as (u64 hash, f32) instead of (String, f32); `crc64("AG_Root")` matches. Engine names (`SkeletonEntry`):
+mJointName, mParentName, mParentIndex, mMirrorBoneName, mMirrorBoneIndex, mLocalPos, mLocalQuat, mRestXform,
+mGlobalTranslationScale, mLocalTranslationScale, mAnimTranslationScale, mResourceGroupMembership,
+mBoneConstraints, mFlags.
+
+**mBoneConstraints** (48 bytes, identical in every bone seen): block size 48, u32 mBoneType (1), Vector3
+mHingeAxis (0, 1, 0), then a block (28) of three `TRange<float>` mAxisRange (min, max per axis, radians; all
+-pi..pi). A `Transform` (mRestXform) is a block of 32: quaternion mRot, Vector3 mTrans. Both versions round-trip
 byte for byte for every skeleton tested.
 
 ## .prop (PropertySet)
@@ -140,38 +153,81 @@ Map`, `Material - Enlighten Precompute`. Character props have the parent `charac
 
 ## Definitive Series mesh (.d3dmesh, mesh version 55)
 
-Default section:
+Field names below are the engine's (`TelltaleD3DMeshHeaderV55`, `T3MeshLOD`, `T3MeshBatch`, `T3MeshMaterial`,
+`T3MeshEffectPreload`, `T3GFXBuffer` ...). Every field is parsed and written by name; all sample meshes round-trip
+byte for byte.
+
+Default section (`TelltaleD3DMeshHeaderV55`):
 
 | Field | Layout |
 |---|---|
-| name | block (u32 length, string) |
-| (unknown) | 0x15 bytes, *kept* |
-| materials | u32 count, count x (u64 material hash, u64 type hash, block PropertySet version 2) |
-| (unknown) | u32 0, u8 `'0'` |
-| async offset | u32, from this field to the start of the async section |
-| LODs | block: u32 count, per LOD: batches, shadow batches, LOD info, bone list (below) |
-| (empty block) | |
-| material groups | block: u32 count, count x Group |
-| (empty block) | |
-| bone bounds | block: u32 count, count x (u64 bone hash, 6 f32 bbox, sphere, u32 vertex count) |
-| (empty block), (block of 8 u32) | *kept* (identical in every mesh seen) |
-| mesh info | block flags, 6 f32 bbox, sphere, u32, **position scale 3 f32**, 3 f32, **position offset 3 f32**, u32, u64 |
-| vertices | u32 count, u32 flags (0x21), block (*kept*), u32 UV-clamp count + 20-byte entries (*kept*) |
-| buffers | u32, u32, u32 face-buffer count, u32 attribute count, u32 vertex-buffer count, then 5 u32 per attribute (type, format, layer, buffer, offset), per face buffer, per vertex buffer (…, format, …, count, stride) |
+| mName | block (u32 length, string) |
+| mVersion | u32 55 |
+| mToolProps | char `'0'` |
+| mLightmapGlobalScale | f32 (1.0) |
+| mLightmapTexCoordVersion | u32 |
+| mLODParamCRC | u64 |
+| mInternalResources | u32 count, count x (u64 resource hash, u64 type hash, block PropertySet version 2): the embedded materials |
+| mToolProps | u32 (0) |
+| mHasOcclusionData | char `'0'` / `'1'`; `'1'` is followed by a block (*kept*) |
+| mT3MeshDataBlockSize | u32, from this field to the start of the async section |
+| mLODs | block: u32 count, count x T3MeshLOD |
+| mTextures | block: u32 count (empty in every mesh seen) |
+| mMaterials | block: u32 count, count x T3MeshMaterial |
+| mMaterialOverrides | block: u32 count (empty) |
+| mBones | block: u32 count, count x T3MeshBoneEntry (u64 bone hash, 6 f32 bbox, sphere, u32 num verts) |
+| mLocalTransforms | block: u32 count, count x (Transform block of 32 bytes, u32 camera-facing type) (empty) |
+| mMaterialRequirements | block: [u32 40, u32 8, mPasses, u32 12, channels x2, u32 16, inputs x3] |
+| mVertexStreams | block: u32 bitmask, one bit per attribute stream present |
+| mBoundingBox, mBoundingSphere | 6 f32, sphere |
+| mEndianType | u32 |
+| mPositionScale | **3 f32** |
+| mPositionWScale | 3 f32 (0 for UN16x4 positions; used by UN10x3_UN2 positions) |
+| mPositionOffset | **3 f32** |
+| mLightmapTexelAreaPerSurfaceArea | f32 |
+| mPropertyKeyBase | u64 |
+| mVertexCount | u32 |
+| mFlags | u32 (0x21) |
+| mMeshPreload | u32 count, count x T3MeshEffectPreload (below) |
+| (unknown), (unknown), mVertexCountPerInstance | u32 0, u32 1, u32 0 |
+| mIndexBufferCount, mVertexBufferCount, mAttributeCount | u32 each, **in this order** |
+| attributes | 5 u32 each: attribute type, GFXPlatformFormat, layer, buffer index, offset in the vertex |
+| index buffers, vertex buffers | T3GFXBuffer each: resource usage, format, buffer usage, count, stride |
 
 A sphere is a block of 4 f32 (centre xyz, radius).
 
-**Batch** (one draw call): 6 f32 bbox, sphere, u32 flags, u32 min vertex, max vertex, base vertex (0), start index,
-triangle count, index count, block (*kept*), u32 group index, i32 adjacency start. Flags: **3 = every vertex on one
-bone, 1 = skinned**; each material is split into a rigid batch and a skinned batch.
-**Shadow batches** repeat the batches of the materials that cast shadows (the eye cover does not), with their own
-start indices and adjacency 0.
-**LOD info:** block flags, bbox, sphere, 10 u32 = [0, 0, triangles (main + shadow), batches (main + shadow), 0,
-vertex count, 0, 0, 0, 0].
-**Bone list:** block: u32 count, u64 bone hashes. Vertex bone indices point straight into it (no palettes).
-**Group:** block (u64 material hash), u64 = **hash of the material's name** (`crc64("sk54_kenny202_body")`), u64 0,
-bbox grown from the origin (min(0, ...), max(0, ...), as the game files have it), sphere of the group's first batch,
-u32 1.
+Every block size (name, mToolProps, occlusion data, internal resources, mT3MeshDataBlockSize) counts its own 4
+bytes; that is the "4 bytes off" noted in the C++ tool's `GetT3MeshDataByteSize`.
+
+**T3MeshLOD:** block of batches (`mBatches[0]`, drawn), block of batches (`mBatches[1]`, shadow), block
+mVertexStreams, bbox, sphere, then mFlags, mVertexStateIndex, **mNumPrimitives** (main + shadow triangles),
+**mNumBatches** (main + shadow), mVertexStart, **mVertexCount**, lightmap atlas width, atlas height, f32 mPixelSize,
+f32 mDistance; then block mBones (u32 count, u64 bone hashes). Vertex bone indices point straight into mBones (no
+palettes).
+
+**T3MeshBatch** (one draw call): bbox, sphere, **mBatchUsage** (flags: 1 deformable, 2 deformable single, 4 double
+sided, 8 triangle strip; the game files use **3 = every vertex on one bone, 1 = skinned**, so each material is split
+into a rigid batch and a skinned batch), mMinVertIndex, mMaxVertIndex, mBaseIndex (0), mStartIndex, mNumPrimitives,
+mNumIndices, mTextureIndices (block: up to two i32, -1 ends; empty in the samples), mMaterialIndex,
+mAdjacencyStartIndex. Shadow batches repeat the batches of the materials that cast shadows (the eye cover does not),
+with their own start indices and adjacency 0.
+
+**T3MeshMaterial** (one per material used): block HandlePropertySet (u64 = mInternalResources hash),
+**mBaseMaterialName** (u64 = `crc64` of the material's name, e.g. `crc64("sk54_kenny202_body")`),
+mLegacyRenderTextureProperty (u64 0), bbox grown from the origin (min(0, ...), max(0, ...), as the game files have
+it), sphere of the material's first batch, mFlags (1).
+
+**T3MeshEffectPreload** (two in each mesh, quality 0 and 1): u32 mEffectQuality, block of entries, u32
+mTotalEffectCount. Entry: i32 mEffectType, block mStaticEffectFeatures (3 u32), u64 **mMaterialCRC**, block of
+dynamic features (each: block of a u32 feature bit set + u32 priority). The CRCs are those of the **compiled shaders
+inside the materials** (the main skin shader and the eye shader in the samples), so a material carrying a shader the
+template's own materials do not have is not preloaded; the exporter warns about it.
+
+**GFXPlatformFormat** (attribute and buffer formats, 0-42): None, F32, F32x2, F32x3, F32x4, F16x2, F16x4, S32, U32,
+S32x2, U32x2, S32x3, U32x3, S32x4, U32x4, S16, U16, S16x2, U16x2, S16x4, U16x4, SN16, UN16, SN16x2, UN16x2, SN16x4,
+UN16x4, S8, U8, S8x2, U8x2, S8x4, U8x4, SN8, UN8, SN8x2, UN8x2, SN8x4, UN8x4, SN10_SN11_SN11, SN10x3_SN2,
+UN10x3_UN2, D3DCOLOR. The add-on reads and writes every plain integer / float format generically (SN/UN are
+normalised), plus UN10x3_UN2; the samples use UN16x4, UN10x3_UN2, U8x4, SN8x4, UN8x4, F32x2 and U16 (indices).
 
 Async section: index buffer 0 (u16: every batch's triangles, then **6 indices per triangle of edge adjacency**),
 index buffer 1 (u16: shadow triangles), then each vertex buffer in turn.
@@ -186,19 +242,20 @@ Each vertex attribute has its own buffer.
 
 | Type | Format | Layer | Data |
 |---|---|---|---|
-| 0 position | 26 (4 x unorm16) | 0 | `value / 65535 x position scale + position offset` (mesh info) |
-| 3 weights | 41 (packed 10-10-10-2) | 0 | w2 = (bits 0-9 / 1023) / 8 + bits 30-31 / 8, w3 = (bits 10-19 / 1023) / 3, w4 = (bits 20-29 / 1023) / 4, w1 = 1 - the rest; weights largest first |
-| 4 bone indices | 32 (4 x u8) | 0 | index into the LOD's bone list |
-| 1 normal | 37 (4 x snorm8) | 0 | /127 |
+| 0 position | 26 UN16x4 | 0 | `value / 65535 x mPositionScale + mPositionOffset` |
+| 3 weights | 41 UN10x3_UN2 | 0 | w2 = (bits 0-9 / 1023) / 8 + bits 30-31 / 8, w3 = (bits 10-19 / 1023) / 3, w4 = (bits 20-29 / 1023) / 4, w1 = 1 - the rest; weights largest first |
+| 4 bone indices | 32 U8x4 | 0 | index into the LOD's bone list |
+| 1 normal | 37 SN8x4 | 0 | /127 |
 | 2 tangent | 37 | 0 | w = handedness |
 | 1 normal | 37 | 1 | second (smoothed) normal, as Season Two slot 8 |
-| 5 colour | 38 (4 x unorm8) | 1 | RGB 0, alpha = per-vertex value |
-| 6 UV | 2 (2 x f32) | 0 | **UV1** |
-| 6 UV | 2 (2 x f32) | 1 | **UV3** (ink) |
+| 5 colour | 38 UN8x4 | 1 | RGB 0, alpha = per-vertex value |
+| 6 UV | 2 F32x2 | 0 | **UV1** |
+| 6 UV | 2 F32x2 | 1 | **UV3** (ink) |
 
 UV layers are attribute type 6 with a layer index, stored as plain floats (no scale pair). The game meshes have two;
 the add-on reads layers 2 and 3 as **UV2** and **UV4** and can write them (an extra buffer of 8 bytes per vertex
-each), but whether the game reads them is untested. Checked on `sk54_kenny203_bodyNoLeftEyeballSlashed` from both
+each) and sets their mVertexStreams bits (layer k = bit 28 + k, inferred from layers 0 and 1 = bits 28 and 29),
+but whether the game reads them is untested. Checked on `sk54_kenny203_bodyNoLeftEyeballSlashed` from both
 games: the same two channels (Season Two slots 1 / 10, Definitive layers 0 / 1); UV3 differs from UV1 only on the
 body; an unchanged re-export keeps every (position, UV1, UV3) combination.
 
@@ -306,8 +363,9 @@ numpy (Blender has no Pillow).
 
 - The prefix a mesh adds to material names, and the 13 characters of the runtime-properties name (handled by the
   arithmetic above, not needed).
-- What the *kept* blocks hold (mesh 0x15 bytes, the 11848-byte vertex block, the 8-u32 block, batch extras), the
-  four unknown texture slots and two unknown bools, and the bounding-sphere algorithm (the add-on uses box centre +
-  farthest vertex).
+- Definitive mesh: the two u32 before mVertexCountPerInstance, the meaning of each dynamic-effect feature bit, and
+  the occlusion-data layout (no sample has it). Season Two: the four unknown texture slots and two unknown bools.
+- The bounding-sphere algorithm (the add-on uses box centre + farthest vertex).
 - Whether either game reads UV2 / UV4.
-- Meshes with more than one LOD were not seen; only LOD 0 is exported.
+- Meshes with more than one LOD were not seen; only LOD 0 is exported. Positions in UN10x3_UN2 (with
+  mPositionWScale) are decoded from the headers but untested.

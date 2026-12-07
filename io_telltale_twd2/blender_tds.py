@@ -127,7 +127,8 @@ def _set_alpha(p, folder, diffuse):
 
 
 # ---------------------------------------------------------------------- import
-def import_tds_mesh(context, path, resolver, armature=None, load_textures=True, split='NONE'):
+def import_tds_mesh(context, path, resolver, armature=None, load_textures=True, split='NONE',
+                    uv24='COPY'):
     from .blender_import import conv_points, _link, split_object
     from .blender_material import build_nodes
     from .blender_uv import UV_LAYER_NAMES
@@ -176,7 +177,10 @@ def import_tds_mesh(context, path, resolver, armature=None, load_textures=True, 
     if uv1 is not None:
         per = {k: v.get('uv%d' % k, uv1) for k in range(4)}
         obj_uv_layers = sorted(k for k in range(4) if 'uv%d' % k in v)
+        from .blender_import import _want_uv
         for ch in (0, 2, 1, 3):
+            if not _want_uv(ch, 'uv%d' % ch in v, uv24):
+                continue
             uv = per[ch]
             uv = np.stack([uv[:, 0], 1.0 - uv[:, 1]], 1)
             layer = me.uv_layers.new(name=UV_LAYER_NAMES[ch], do_init=False)
@@ -722,6 +726,24 @@ def export_tds_mesh(context, objects, path, arm_obj=None, apply_modifiers=True,
     for h in dict.fromkeys(mats_needed):
         materials.append(mat_by_hash[h])
     m.materials = materials
+    # the mesh's effect preload (mMeshPreload) lists the compiled shaders of its materials; a
+    # material whose shader none of the template's materials use is not in it
+    tpl_shaders = set()
+    for mm in tpl_mats:
+        try:
+            tpl_shaders.add(P.PropertySet.from_body(mm.body).material_data().compiled)
+        except Exception:
+            pass
+    for mm in materials:
+        try:
+            comp = P.PropertySet.from_body(mm.body).material_data().compiled
+        except Exception:
+            continue
+        if comp not in tpl_shaders:
+            report('A material uses a shader this mesh does not preload (mMeshPreload): '
+                   'the game may compile it on first use, or not draw it. Prefer a '
+                   'material of the same kind as the mesh\'s own.')
+            break
     m.groups = groups
     group_tris = {}
     for gi in used:

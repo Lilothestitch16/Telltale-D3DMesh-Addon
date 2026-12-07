@@ -185,14 +185,23 @@ def make_meta(mesh, resolver):
                          for pal in mesh.palettes],
         texture_order=[['%016x' % e['hash'] for e in lst] for lst in mesh.textures])
 
+def _want_uv(ch, in_file, uv24):
+    """Whether to make the layer for channel ch (0 UV1, 1 UV3, 2 UV2, 3 UV4)."""
+    if ch < 2:
+        return True
+    return uv24 == 'COPY' or (uv24 == 'FILE' and in_file)
+
+
 def import_d3dmesh(context, path, resolver, armature=None, load_textures=True,
-                   merge_by_distance=False, split='NONE'):
+                   merge_by_distance=False, split='NONE', uv24='COPY'):
     """Imports a .d3dmesh. split: 'NONE', 'MATERIAL' or 'SET' (one object per triangle set).
+    uv24: UV2 / UV4 layers - 'COPY' always (copies of UV1 where the file has none), 'FILE' only
+    where the file has them, 'NONE' never.
     Returns the first object; with splitting, all parts share obj['tt_split_group']."""
     from . import blender_tds as BT
     if BT.is_tds_file(path):
         return BT.import_tds_mesh(context, path, resolver, armature=armature,
-                                  load_textures=load_textures, split=split)
+                                  load_textures=load_textures, split=split, uv24=uv24)
     mesh = D.D3DMesh.from_file(path)
     folder = os.path.dirname(path)
     base = os.path.splitext(os.path.basename(path))[0]
@@ -277,6 +286,8 @@ def import_d3dmesh(context, path, resolver, armature=None, load_textures=True,
         # always UV1, UV2, UV3, UV4 (in that order); channels the file does not have start as
         # copies of UV1 (they are only written on export if changed, see the exporter)
         for ch in (0, 2, 1, 3):
+            if not _want_uv(ch, per_ch[ch] is not None, uv24):
+                continue
             uv = per_ch[ch] if per_ch[ch] is not None else per_ch[0]
             layer = me.uv_layers.new(name=UV_LAYER_NAMES[ch], do_init=False)
             name = layer.name

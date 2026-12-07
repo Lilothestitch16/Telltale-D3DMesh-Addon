@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Telltale TWD Season Two / Definitive Series (.d3dmesh / .skl)",
     "author": "Claude",
-    "version": (1, 21, 0),
+    "version": (1, 24, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export",
     "description": "Import and export meshes, skeletons and .prop files from Telltale's The Walking Dead: Season Two and The Telltale Definitive Series",
@@ -120,6 +120,15 @@ class TTWD2_OT_import(Operator, ImportHelper):
         description="When importing a .prop, only load its properties (onto an Empty) for "
                     "editing, without the skeleton and meshes",
         default=False)
+    import_uv24: EnumProperty(
+        name="UV2 / UV4",
+        description="Whether to make the UV2 and UV4 layers. The game meshes only use UV1 "
+                    "and UV3; UV2 / UV4 hold data only in meshes made with them",
+        items=[('COPY', "Always", "Make UV2 and UV4; where the mesh has none they start as "
+                                  "copies of UV1 (not written on export unless changed)"),
+               ('FILE', "Only if in the file", "Make UV2 / UV4 only when the mesh has them"),
+               ('NONE', "Never", "Only UV1 and UV3")],
+        default='COPY')
     load_textures: BoolProperty(
         name="Load textures",
         description="Convert .d3dtx textures found next to the mesh and set up materials",
@@ -162,7 +171,7 @@ class TTWD2_OT_import(Operator, ImportHelper):
                 arm_p, objs, notes = BP.import_prop(
                     context, p, _resolver(context, os.path.dirname(p)),
                     load_textures=self.load_textures, show_all_variants=self.prop_all_variants,
-                    split=self.split,
+                    split=self.split, uv24=self.import_uv24,
                     point_to_children=self.bones_to_children,
                     import_skeleton=not self.prop_only, import_meshes=not self.prop_only)
                 for n in notes:
@@ -181,7 +190,8 @@ class TTWD2_OT_import(Operator, ImportHelper):
                         a = arm = BI.import_skl(context, sp, res,
                                                 point_to_children=self.bones_to_children)
                 obj = BI.import_d3dmesh(context, p, res, armature=a,
-                                        load_textures=self.load_textures, split=self.split)
+                                        load_textures=self.load_textures, split=self.split,
+                                        uv24=self.import_uv24)
                 miss = obj.get('tt_missing_textures', '')
                 if miss:
                     self.report({'WARNING'}, 'Textures not found next to the mesh: %s' % miss)
@@ -771,6 +781,43 @@ class TTWD2_OT_convert_d3dtx(Operator, ImportHelper):
         return {'FINISHED'} if done else {'CANCELLED'}
 
 
+class TTWD2_OT_dump_json(Operator, ImportHelper):
+    """Write the header of Definitive Series .d3dmesh / .skl files to .json with the engine's
+    field names (TelltaleD3DMeshHeaderV55, Skeleton::Entry, TelltaleMetaHeaderVersion6)"""
+    bl_idname = "telltale_twd2.dump_json"
+    bl_label = "Dump to JSON"
+    bl_options = {'REGISTER'}
+    filename_ext = ".d3dmesh"
+    filter_glob: StringProperty(default="*.d3dmesh;*.skl", options={'HIDDEN'})
+    files: CollectionProperty(type=OperatorFileListElement, options={'HIDDEN', 'SKIP_SAVE'})
+    directory: StringProperty(subtype='DIR_PATH', options={'HIDDEN', 'SKIP_SAVE'})
+
+    include_vertex_data: BoolProperty(
+        name="Include vertex data", default=False,
+        description="Also write index buffers and decoded vertices (d3dmeshData). Files get "
+                    "large (about 1 MB per 1000 vertices)")
+
+    def execute(self, context):
+        from . import tds_json
+        paths = [os.path.join(self.directory, f.name) for f in self.files if f.name] \
+            or [self.filepath]
+        paths = [p for p in paths if os.path.isfile(p)]
+        done, failed = [], []
+        for p in paths:
+            try:
+                out = tds_json.dump(p, resolver=_resolver(context, os.path.dirname(p)),
+                                    include_data=self.include_vertex_data)
+                done.append(os.path.basename(out))
+            except Exception as ex:
+                traceback.print_exc()
+                failed.append('%s: %s' % (os.path.basename(p), ex))
+        if done:
+            self.report({'INFO'}, 'Wrote %s (next to the source files)' % ', '.join(done))
+        if failed:
+            self.report({'ERROR'}, 'Failed: %s' % '; '.join(failed))
+        return {'FINISHED'} if done else {'CANCELLED'}
+
+
 def menu_import(self, context):
     self.layout.operator(TTWD2_OT_import.bl_idname, text="Telltale TWD S2 / Definitive Series (.d3dmesh/.skl/.prop)")
 
@@ -781,10 +828,12 @@ def menu_export(self, context):
     self.layout.operator("export_scene.telltale_twd2_prop", text="Telltale TWD S2 Properties (.prop)")
     self.layout.operator(TTWD2_OT_convert_d3dtx.bl_idname,
                          text="Telltale .d3dtx: Season Two to Definitive Series")
+    self.layout.operator(TTWD2_OT_dump_json.bl_idname,
+                         text="Telltale Definitive .d3dmesh / .skl header (.json)")
 
 
 classes = [TTWD2_Preferences, TTWD2_OT_import, TTWD2_OT_export_mesh, TTWD2_OT_export_skl,
-           TTWD2_OT_convert_d3dtx]
+           TTWD2_OT_convert_d3dtx, TTWD2_OT_dump_json]
 
 if hasattr(bpy.types, 'FileHandler'):
     class TTWD2_FH_import(bpy.types.FileHandler):

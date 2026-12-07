@@ -388,7 +388,7 @@ def _part_roots(stems):
 
 def import_prop(context, path, resolver, import_meshes=True, load_textures=True,
                 show_all_variants=False, point_to_children=True, split='NONE',
-                import_skeleton=True):
+                import_skeleton=True, uv24='COPY'):
     from . import blender_import as BI
     folder = os.path.dirname(path)
     ps = P.PropertySet.from_file(path)
@@ -430,7 +430,7 @@ def import_prop(context, path, resolver, import_meshes=True, load_textures=True,
                 continue
             obj = BI.import_d3dmesh(context, mp, resolver,
                                     armature=arm if arm.type == 'ARMATURE' else None,
-                                    load_textures=load_textures, split=split)
+                                    load_textures=load_textures, split=split, uv24=uv24)
             imported.append(obj)
         if not show_all_variants and len(imported) > 1:
             stems = [os.path.splitext(os.path.basename(o.get('tt_source_path', o.name)))[0]

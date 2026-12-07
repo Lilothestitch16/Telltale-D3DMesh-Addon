@@ -1,27 +1,52 @@
-"""Reader/writer for The Walking Dead: The Telltale Definitive Series .d3dmesh (MSV6, v55).
+"""Reader/writer for The Walking Dead: The Telltale Definitive Series .d3dmesh (MSV6, T3MeshData
+version 55).
 
-Layout of the default section (all little-endian):
+Field names follow the Telltale engine's own (as used by the community D3DMesh tools:
+TelltaleD3DMeshHeaderV55, T3MeshLOD, T3MeshBatch, T3MeshMaterial, T3MeshBoneEntry,
+T3MeshLocalTransformEntry, T3MaterialRequirements, T3MeshEffectPreload, T3GFXBuffer,
+GFXPlatformAttributeParams). All little-endian; "block" = u32 byte count including itself.
 
-  name block (u32 size, string), 0x15 bytes (kept)
-  materials: u32 count, count x (u64 material hash, u64 type hash, block: PropertySet)
-  u32 0, u8 '0', u32 offset from this field to the async data
-  block LODs: u32 count, per LOD
-      block batches:        u32 count, count x Batch      (all triangles, by material)
-      block shadow batches: u32 count, count x Batch      (casting materials only)
-      block flags, bbox 6f, sphere, 10 u32 (tri total, batch total, vertex count ...)
-      block bones: u32 count, count x u64 bone hash      (vertex bone indices point here)
-  block (empty), block material groups (batch.mat indexes these), block (empty),
-  block bone bounds, block (empty), block 8 x u32 (kept)
-  block flags, bbox 6f, sphere, u32, position scale 3f, 3f, position offset 3f, u32, u64
-  u32 vertex count, u32 vertex flags, block (kept), u32 uv clamp count + entries (kept)
-  u32, u32, u32 face buffer count, u32 attribute count, u32 vertex buffer count,
-  attributes 5 u32 each, face buffers 5 u32 each, vertex buffers 5 u32 each
+  D3DMesh header
+    block   name (u32 length + string)
+    u32     mVersion (55), char mToolProps ('0'), f32 mLightmapGlobalScale,
+    u32     mLightmapTexCoordVersion, u64 mLODParamCRC
+    u32     mInternalResources count, per resource: u64 name hash, u64 type hash,
+            block PropertySet (the materials: copies of material .prop files)
+    u32     mToolProps block size (0 in shipped files) [+ data]
+    char    mHasOcclusionData ('0' / '1' + block of occlusion data)
+    u32     mT3MeshData block size (= offset from this field to the end of the default section)
+  T3MeshData
+    array   mLODs (u32 capacity = byte size, u32 length), T3MeshLOD each
+    array   mTextures (kept as bytes)
+    array   mMaterials, T3MeshMaterial each (76 bytes; batches index these)
+    array   mMaterialOverrides (kept as bytes)
+    array   mBones, T3MeshBoneEntry each (56 bytes)
+    array   mLocalTransforms, T3MeshLocalTransformEntry each (36 bytes)
+    40 B    T3MaterialRequirements
+    block   mVertexStreams (u32 bit mask of the vertex attributes present)
+    24 B    mBoundingBox, 20 B mBoundingSphere
+    u32     mEndianType, 3 f32 mPositionScale, 3 f32 mPositionWScale, 3 f32 mPositionOffset,
+    f32     mLightmapTexelAreaPerSurfaceArea, u64 mPropertyKeyBase, u32 mVertexCount, u32 mFlags
+    array   mMeshPreload, T3MeshEffectPreload each
+    u32     UNKNOWN1, UNKNOWN2, mVertexCountPerInstance,
+    u32     mIndexBufferCount, mVertexBufferCount, mAttributeCount
+            GFXPlatformAttributeParams x mAttributeCount (5 u32: attribute, format, attribute
+            index (layer), buffer index, buffer offset), T3GFXBuffer x mIndexBufferCount,
+            T3GFXBuffer x mVertexBufferCount (5 u32: resource usage, format, buffer usage,
+            count, stride)
 
-Async section: index buffer 0 (u16: triangles of all batches, then 6 indices per triangle of
-adjacency), index buffer 1 (u16: shadow triangles), then the vertex buffers in order.
+  T3MeshLOD: array mBatches0 (draw), array mBatches1 (shadow casters), block mVertexStreams,
+    bbox, sphere, u32 mFlags, mVertexStateIndex, mNumPrimitives (triangles of both batch
+    lists), mNumBatches (both lists), mVertexStart, mVertexCount, mTextureAtlasWidth,
+    mTextureAtlasHeight, f32 mPixelSize, f32 mDistance, array mBones (u64 bone hashes; vertex
+    bone indices point into it)
+  T3MeshBatch: bbox, sphere, u32 mBatchUsage (1 deformable, 2 deformable single bone,
+    4 double sided, 8 triangle strip), mMinVertIndex, mMaxVertIndex, mBaseIndex, mStartIndex,
+    mNumPrimitives, mNumIndices, block texture indices (up to 2 i32, then -1), u32
+    mMaterialIndex, u32 mAdjacencyStartIndex
 
-Batch: bbox 6f, sphere, u32 flags (3 = every vertex on one bone, 1 = skinned), u32 vmin,
-vmax, vstart, istart, ntri, nidx, block (kept), u32 group, i32 adjacency start.
+Async section: index buffer 0 (u16: triangles of all mBatches0, then 6 indices per triangle
+of edge adjacency), index buffer 1 (u16: mBatches1 triangles), then the vertex buffers.
 """
 import struct
 
@@ -29,7 +54,10 @@ import numpy as np
 
 from .binio import Reader, Writer
 
-FLAG_RIGID, FLAG_SKINNED = 3, 1
+# T3MeshBatchUsageFlag
+USAGE_DEFORMABLE, USAGE_DEFORMABLE_SINGLE, USAGE_DOUBLE_SIDED, USAGE_TRIANGLE_STRIP = 1, 2, 4, 8
+FLAG_RIGID = USAGE_DEFORMABLE | USAGE_DEFORMABLE_SINGLE    # 3: every vertex on one bone
+FLAG_SKINNED = USAGE_DEFORMABLE                            # 1
 NULL_HANDLE = 0x2ED7496AD9087E6D          # empty Handle<T3Texture>
 TEXTURE_HANDLE_TYPE = 0x52A09151F1C3F2C7  # Handle<T3Texture>
 TEX_KEYS = {
@@ -41,9 +69,49 @@ TEX_KEYS = {
 }
 KEY_OF_SLOT = {v: k for k, v in TEX_KEYS.items()}
 
-# vertex attribute types / formats
+# GFXPlatformVertexAttribute
 A_POS, A_NORMAL, A_TANGENT, A_WEIGHTS, A_BONES, A_COLOR, A_UV = 0, 1, 2, 3, 4, 5, 6
-F_UNORM16X4, F_WEIGHTS1010102, F_U8X4, F_SNORM8X4, F_UNORM8X4, F_FLOAT2 = 26, 41, 32, 37, 38, 2
+ATTRIBUTE_NAMES = ['Position', 'Normal', 'Tangent', 'BlendWeight', 'BlendIndex', 'Color',
+                   'TexCoord']
+
+# GFXPlatformFormat
+GFX_FORMATS = [
+    'None', 'F32', 'F32x2', 'F32x3', 'F32x4', 'F16x2', 'F16x4', 'S32', 'U32', 'S32x2',
+    'U32x2', 'S32x3', 'U32x3', 'S32x4', 'U32x4', 'S16', 'U16', 'S16x2', 'U16x2', 'S16x4',
+    'U16x4', 'SN16', 'UN16', 'SN16x2', 'UN16x2', 'SN16x4', 'UN16x4', 'S8', 'U8', 'S8x2',
+    'U8x2', 'S8x4', 'U8x4', 'SN8', 'UN8', 'SN8x2', 'UN8x2', 'SN8x4', 'UN8x4',
+    'SN10_SN11_SN11', 'SN10x3_SN2', 'UN10x3_UN2', 'D3DCOLOR']
+FMT = {n: i for i, n in enumerate(GFX_FORMATS)}
+F_UNORM16X4, F_WEIGHTS1010102, F_U8X4, F_SNORM8X4, F_UNORM8X4, F_FLOAT2 = \
+    FMT['UN16x4'], FMT['UN10x3_UN2'], FMT['U8x4'], FMT['SN8x4'], FMT['UN8x4'], FMT['F32x2']
+
+# (numpy dtype, components, normalisation) of the simple formats
+_SIMPLE = {
+    'F32': ('<f4', 1, None), 'F32x2': ('<f4', 2, None), 'F32x3': ('<f4', 3, None),
+    'F32x4': ('<f4', 4, None), 'F16x2': ('<f2', 2, None), 'F16x4': ('<f2', 4, None),
+    'S32': ('<i4', 1, None), 'U32': ('<u4', 1, None), 'S32x2': ('<i4', 2, None),
+    'U32x2': ('<u4', 2, None), 'S32x3': ('<i4', 3, None), 'U32x3': ('<u4', 3, None),
+    'S32x4': ('<i4', 4, None), 'U32x4': ('<u4', 4, None), 'S16': ('<i2', 1, None),
+    'U16': ('<u2', 1, None), 'S16x2': ('<i2', 2, None), 'U16x2': ('<u2', 2, None),
+    'S16x4': ('<i2', 4, None), 'U16x4': ('<u2', 4, None),
+    'SN16': ('<i2', 1, 32767.0), 'UN16': ('<u2', 1, 65535.0), 'SN16x2': ('<i2', 2, 32767.0),
+    'UN16x2': ('<u2', 2, 65535.0), 'SN16x4': ('<i2', 4, 32767.0), 'UN16x4': ('<u2', 4, 65535.0),
+    'S8': ('i1', 1, None), 'U8': ('u1', 1, None), 'S8x2': ('i1', 2, None),
+    'U8x2': ('u1', 2, None), 'S8x4': ('i1', 4, None), 'U8x4': ('u1', 4, None),
+    'SN8': ('i1', 1, 127.0), 'UN8': ('u1', 1, 255.0), 'SN8x2': ('i1', 2, 127.0),
+    'UN8x2': ('u1', 2, 255.0), 'SN8x4': ('i1', 4, 127.0), 'UN8x4': ('u1', 4, 255.0),
+    'D3DCOLOR': ('u1', 4, 255.0),
+}
+
+
+def format_stride(fmt):
+    name = GFX_FORMATS[fmt] if 0 <= fmt < len(GFX_FORMATS) else None
+    if name in _SIMPLE:
+        dt, n, _ = _SIMPLE[name]
+        return np.dtype(dt).itemsize * n
+    if name in ('SN10_SN11_SN11', 'SN10x3_SN2', 'UN10x3_UN2'):
+        return 4
+    return 0
 
 
 def is_tds(data):
@@ -62,17 +130,47 @@ def _wsphere(w, s):
     w.fs([float(x) for x in s])
 
 
+def _array(r, read_one):
+    """Telltale DCArray: u32 capacity (byte size incl. these 8 bytes), u32 length, items."""
+    end = r.p + r.u32()
+    items = [read_one(r) for _ in range(r.u32())]
+    if r.p != end:
+        raise ValueError('array size mismatch at 0x%X' % r.p)
+    return items
+
+
+def _warray(w, items, write_one):
+    p = w.begin_block()
+    w.u32(len(items))
+    for it in items:
+        write_one(w, it)
+    w.end_block(p)
+
+
+def _raw_block(r):
+    n = r.peek_u32()
+    return r.raw(n)
+
+
 class Batch:
+    """T3MeshBatch."""
+
     def read(self, r):
         self.bbox = r.fs(6)
         self.sphere = _sphere(r)
-        self.flags = r.u32()
+        self.flags = r.u32()                       # mBatchUsage
         self.vmin, self.vmax, self.vstart, self.istart, self.ntri, self.nidx = \
-            [r.u32() for _ in range(6)]
-        self.extra = r.block()
-        self.group = r.u32()
-        self.adj = r.i32()
+            [r.u32() for _ in range(6)]            # min/max vert, base index, start, prims, indices
+        self.extra = r.block()                     # texture indices block (i32 ..., -1)
+        self.group = r.u32()                       # mMaterialIndex
+        self.adj = r.i32()                         # mAdjacencyStartIndex
         return self
+
+    @property
+    def texture_indices(self):
+        vals = [struct.unpack_from('<i', self.extra, 4 * k)[0]
+                for k in range(len(self.extra) // 4)]
+        return [v for v in vals if v != -1]
 
     def write(self, w):
         w.fs(self.bbox)
@@ -93,6 +191,8 @@ class Batch:
 
 
 class Material:
+    """An internal resource: a material property set (copy of a material .prop)."""
+
     def __init__(self, mhash, thash, body):
         self.hash = mhash
         self.type_hash = thash
@@ -133,7 +233,10 @@ class Material:
 
 
 class Group:
-    """Material group: what a batch's `group` index refers to."""
+    """T3MeshMaterial (76 bytes): what a batch's mMaterialIndex refers to.
+
+    mat_hash = mMaterialPropertySetHandle (the internal resource), hash2 = mBaseMaterialName
+    (hash of the material's name), zero = mLegacyRenderTextureProperty, tail = mFlags."""
 
     def read(self, r):
         hb = r.block()
@@ -145,6 +248,9 @@ class Group:
         self.tail = r.u32()
         return self
 
+    base_material_name = property(lambda s: s.hash2)
+    legacy_render_texture_property = property(lambda s: s.zero)
+
     def write(self, w):
         w.block(struct.pack('<Q', self.mat_hash))
         w.u64(self.hash2)
@@ -155,11 +261,13 @@ class Group:
 
 
 class BoneBounds:
+    """T3MeshBoneEntry (56 bytes)."""
+
     def read(self, r):
         self.hash = r.u64()
         self.bbox = r.fs(6)
         self.sphere = _sphere(r)
-        self.count = r.u32()
+        self.count = r.u32()                       # mNumVerts
         return self
 
     def write(self, w):
@@ -169,13 +277,100 @@ class BoneBounds:
         w.u32(self.count)
 
 
+class LocalTransform:
+    """T3MeshLocalTransformEntry: Transform (block: quaternion xyzw, translation) + u32
+    mCameraFacingType."""
+
+    def read(self, r):
+        r.u32()
+        self.rotation = r.fs(4)
+        self.translation = r.fs(3)
+        self.camera_facing = r.u32()
+        return self
+
+    def write(self, w):
+        w.u32(32)
+        w.fs(self.rotation)
+        w.fs(self.translation)
+        w.u32(self.camera_facing)
+
+
+class EffectPreloadEntry:
+    """T3MeshEffectPreloadEntry: i32 mEffectType, block mStaticEffectFeatures (3 u32),
+    u64 mMaterialCRC, array mDynamicEffectFeatures (block (BitSetBase<1> features), u32
+    priority)."""
+
+    def read(self, r):
+        self.effect_type = r.i32()
+        r.u32()
+        self.static_features = [r.u32() for _ in range(3)]
+        self.material_crc = r.u64()
+        self.dynamic = _array(r, lambda r_: (struct.unpack('<I', r_.block()[:4])[0], r_.u32()))
+        return self
+
+    def write(self, w):
+        w.i32(self.effect_type)
+        w.u32(16)
+        for v in self.static_features:
+            w.u32(v)
+        w.u64(self.material_crc)
+        def one(w_, d):
+            w_.block(struct.pack('<I', d[0]))
+            w_.u32(d[1])
+        _warray(w, self.dynamic, one)
+
+
+class EffectPreload:
+    """T3MeshEffectPreload: u32 mEffectQuality, array entries, u32 mTotalEffectCount."""
+
+    def read(self, r):
+        self.quality = r.u32()
+        self.entries = _array(r, lambda r_: EffectPreloadEntry().read(r_))
+        self.total = r.u32()
+        return self
+
+    def write(self, w):
+        w.u32(self.quality)
+        _warray(w, self.entries, lambda w_, e: e.write(w_))
+        w.u32(self.total)
+
+
 class LOD:
-    pass
+    """T3MeshLOD. info = [mFlags, mVertexStateIndex, mNumPrimitives, mNumBatches, mVertexStart,
+    mVertexCount, mTextureAtlasWidth, mTextureAtlasHeight, mPixelSize, mDistance] (the last
+    two are f32, kept as their u32 bits)."""
 
+    INFO_NAMES = ['flags', 'vertex_state_index', 'num_primitives', 'num_batches',
+                  'vertex_start', 'vertex_count', 'texture_atlas_width',
+                  'texture_atlas_height', 'pixel_size', 'distance']
 
-def _raw_block(r):
-    n = r.peek_u32()
-    return r.raw(n)
+    def read(self, r):
+        self.batches = _array(r, lambda r_: Batch().read(r_))
+        self.shadow = _array(r, lambda r_: Batch().read(r_))
+        self.info_flags = r.block()                # mVertexStreams
+        self.bbox = r.fs(6)
+        self.sphere = _sphere(r)
+        self.info = [r.u32() for _ in range(10)]
+        self.bones = _array(r, lambda r_: r_.u64())
+        return self
+
+    def write(self, w):
+        _warray(w, self.batches, lambda w_, b: b.write(w_))
+        _warray(w, self.shadow, lambda w_, b: b.write(w_))
+        w.block(self.info_flags)
+        w.fs(self.bbox)
+        _wsphere(w, self.sphere)
+        for v in self.info:
+            w.u32(v)
+        _warray(w, self.bones, lambda w_, h: w_.u64(h))
+
+    @property
+    def pixel_size(self):
+        return struct.unpack('<f', struct.pack('<I', self.info[8]))[0]
+
+    @property
+    def distance(self):
+        return struct.unpack('<f', struct.pack('<I', self.info[9]))[0]
 
 
 class TDSMesh:
@@ -201,77 +396,49 @@ class TDSMesh:
         nb = r.block()
         n = struct.unpack_from('<I', nb)[0]
         self.name = nb[4:4 + n].decode('latin-1')
-        self.pre = r.raw(0x15)
+        self.pre = r.raw(0x15)                      # see version ... lod_param_crc below
         self.materials = []
         for _ in range(r.u32()):
             mh = r.u64()
             th = r.u64()
             body = _raw_block(r)
             self.materials.append(Material(mh, th, body))
-        self.post_mats = r.raw(5)
+        # mToolProps block: 0 in shipped files, else a block of that many bytes
+        tp = r.u32()
+        self.tool_props = struct.pack('<I', tp) + (r.raw(tp - 4) if tp >= 4 else b'')
+        self.has_occlusion = r.raw(1)
+        self.occlusion = _raw_block(r) if self.has_occlusion == b'1' else b''
         fp = r.p
-        async_start = fp + r.u32()
-        if async_start != start + ds:
-            raise ValueError('Unexpected async offset')
-        s3 = r.p + r.u32()
-        self.lods = []
-        for _ in range(r.u32()):
-            L = LOD()
-            e = r.p + r.u32()
-            L.batches = [Batch().read(r) for _ in range(r.u32())]
-            r.p = e
-            e = r.p + r.u32()
-            L.shadow = [Batch().read(r) for _ in range(r.u32())]
-            r.p = e
-            L.info_flags = r.block()
-            L.bbox = r.fs(6)
-            L.sphere = _sphere(r)
-            L.info = [r.u32() for _ in range(10)]
-            e = r.p + r.u32()
-            L.bones = [r.u64() for _ in range(r.u32())]
-            r.p = e
-            self.lods.append(L)
-        if r.p != s3:
-            raise ValueError('LOD section size mismatch')
-        self.sect4 = _raw_block(r)
-        e = r.p + r.u32()
-        self.groups = [Group().read(r) for _ in range(r.u32())]
-        r.p = e
-        self.sect6 = _raw_block(r)
-        e = r.p + r.u32()
-        self.bone_bounds = [BoneBounds().read(r) for _ in range(r.u32())]
-        r.p = e
-        self.sect8 = _raw_block(r)
-        self.sect9 = _raw_block(r)
-        self.s10_flags = r.block()
+        if fp + r.u32() != start + ds:
+            raise ValueError('T3MeshData block size does not reach the end of the header')
+        self.lods = _array(r, lambda r_: LOD().read(r_))
+        self.textures_array = _raw_block(r)         # mTextures (empty in the samples)
+        self.groups = _array(r, lambda r_: Group().read(r_))
+        self.material_overrides = _raw_block(r)
+        self.bone_bounds = _array(r, lambda r_: BoneBounds().read(r_))
+        self.local_transforms = _array(r, lambda r_: LocalTransform().read(r_))
+        mr = r.raw(40)                              # T3MaterialRequirements
+        self.material_requirements = list(struct.unpack('<10I', mr))
+        self.vertex_streams = r.block()             # mVertexStreams
         self.bbox = r.fs(6)
         self.sphere = _sphere(r)
-        self.s10_u = r.u32()
+        self.endian_type = r.u32()
         self.pos_scale = r.fs(3)
-        self.s10_mid = r.fs(3)
+        self.pos_wscale = r.fs(3)
         self.pos_offset = r.fs(3)
-        self.s10_u2 = r.u32()
-        self.s10_hash = r.u64()
+        self.lightmap_texel_area = r.f32()
+        self.property_key_base = r.u64()
         self.num_verts = r.u32()
-        self.vflags = r.u32()
-        self.s11a = _raw_block(r)
-        nuv = r.u32()
-        self.uv_clamps = r.raw(nuv * 20)
-        self.nuv_clamps = nuv
-        self.extra31 = b''
-        if self.vflags == 0x31:
-            # extra vertex-cache info (not in the samples): keep it
-            p0 = r.p
-            r.p += 36
-            r.p = r.p + r.u32()
-            self.extra31 = bytes(d[p0:r.p])
-        self.s12_a = r.u32()
-        self.s12_b = r.u32()
-        nfb = r.u32()
-        nat = r.u32()
+        self.vflags = r.u32()                       # mFlags
+        self.mesh_preload = _array(r, lambda r_: EffectPreload().read(r_))
+        self.unknown1 = r.u32()
+        self.unknown2 = r.u32()
+        self.vertex_count_per_instance = r.u32()
+        nib = r.u32()
         nvb = r.u32()
+        nat = r.u32()
         self.attrs = [[r.u32() for _ in range(5)] for _ in range(nat)]
-        self.face_buffers = [[r.u32() for _ in range(5)] for _ in range(nfb)]
+        self.face_buffers = [[r.u32() for _ in range(5)] for _ in range(nib)]
         self.vertex_buffers = [[r.u32() for _ in range(5)] for _ in range(nvb)]
         if r.p != start + ds:
             raise ValueError('Default section size mismatch (%d bytes left)' % (start + ds - r.p))
@@ -289,6 +456,12 @@ class TDSMesh:
             p += n
         self.tail = bytes(d[p:])
 
+    # header fields kept together in `pre`
+    version = property(lambda s: struct.unpack_from('<I', s.pre, 0)[0])
+    lightmap_global_scale = property(lambda s: struct.unpack_from('<f', s.pre, 5)[0])
+    lightmap_texcoord_version = property(lambda s: struct.unpack_from('<I', s.pre, 9)[0])
+    lod_param_crc = property(lambda s: struct.unpack_from('<Q', s.pre, 13)[0])
+
     # ------------------------------------------------------------------ write
     def to_bytes(self):
         w = Writer()
@@ -300,74 +473,42 @@ class TDSMesh:
             w.u64(m.hash)
             w.u64(m.type_hash)
             w.raw(m.body)
-        w.raw(self.post_mats)
-        async_field = len(w.b)
+        w.raw(self.tool_props)
+        w.raw(self.has_occlusion)
+        w.raw(self.occlusion)
+        data_field = len(w.b)
         w.u32(0)
-        s3 = w.begin_block()
-        w.u32(len(self.lods))
-        for L in self.lods:
-            p = w.begin_block()
-            w.u32(len(L.batches))
-            for b in L.batches:
-                b.write(w)
-            w.end_block(p)
-            p = w.begin_block()
-            w.u32(len(L.shadow))
-            for b in L.shadow:
-                b.write(w)
-            w.end_block(p)
-            w.block(L.info_flags)
-            w.fs(L.bbox)
-            _wsphere(w, L.sphere)
-            for v in L.info:
-                w.u32(v)
-            p = w.begin_block()
-            w.u32(len(L.bones))
-            for h in L.bones:
-                w.u64(h)
-            w.end_block(p)
-        w.end_block(s3)
-        w.raw(self.sect4)
-        p = w.begin_block()
-        w.u32(len(self.groups))
-        for g in self.groups:
-            g.write(w)
-        w.end_block(p)
-        w.raw(self.sect6)
-        p = w.begin_block()
-        w.u32(len(self.bone_bounds))
-        for b in self.bone_bounds:
-            b.write(w)
-        w.end_block(p)
-        w.raw(self.sect8)
-        w.raw(self.sect9)
-        w.block(self.s10_flags)
+        _warray(w, self.lods, lambda w_, L: L.write(w_))
+        w.raw(self.textures_array)
+        _warray(w, self.groups, lambda w_, g: g.write(w_))
+        w.raw(self.material_overrides)
+        _warray(w, self.bone_bounds, lambda w_, b: b.write(w_))
+        _warray(w, self.local_transforms, lambda w_, t: t.write(w_))
+        w.raw(struct.pack('<10I', *self.material_requirements))
+        w.block(self.vertex_streams)
         w.fs(self.bbox)
         _wsphere(w, self.sphere)
-        w.u32(self.s10_u)
+        w.u32(self.endian_type)
         w.fs(self.pos_scale)
-        w.fs(self.s10_mid)
+        w.fs(self.pos_wscale)
         w.fs(self.pos_offset)
-        w.u32(self.s10_u2)
-        w.u64(self.s10_hash)
+        w.f32(self.lightmap_texel_area)
+        w.u64(self.property_key_base)
         w.u32(self.num_verts)
         w.u32(self.vflags)
-        w.raw(self.s11a)
-        w.u32(self.nuv_clamps)
-        w.raw(self.uv_clamps)
-        w.raw(self.extra31)
-        w.u32(self.s12_a)
-        w.u32(self.s12_b)
+        _warray(w, self.mesh_preload, lambda w_, e: e.write(w_))
+        w.u32(self.unknown1)
+        w.u32(self.unknown2)
+        w.u32(self.vertex_count_per_instance)
         w.u32(len(self.face_buffers))
-        w.u32(len(self.attrs))
         w.u32(len(self.vertex_buffers))
+        w.u32(len(self.attrs))
         for lst in (self.attrs, self.face_buffers, self.vertex_buffers):
             for e in lst:
                 for v in e:
                     w.u32(v)
-        default = w.bytes()
-        default = bytearray(default)
-        struct.pack_into('<I', default, async_field, len(default) - async_field)
+        default = bytearray(w.bytes())
+        struct.pack_into('<I', default, data_field, len(default) - data_field)
         a = bytearray()
         for ib, fb in zip(self.index_buffers, self.face_buffers):
             a += np.asarray(ib, np.uint16 if fb[4] == 2 else np.uint32).tobytes()
@@ -381,6 +522,27 @@ class TDSMesh:
     def save(self, path):
         with open(path, 'wb') as f:
             f.write(self.to_bytes())
+
+    def describe(self):
+        """Readable summary of the header fields (for reports and debugging)."""
+        lines = ['%s: version %d, %d vertices, %d LOD(s), %d material(s), %d bone(s)'
+                 % (self.name, self.version, self.num_verts, len(self.lods), len(self.groups),
+                    len(self.bone_bounds))]
+        for i, L in enumerate(self.lods):
+            lines.append('  LOD %d: %d draw + %d shadow batches, %d triangles (both), '
+                         '%d vertices, pixel size %g, distance %g'
+                         % (i, len(L.batches), len(L.shadow), L.info[2], L.info[5],
+                            L.pixel_size, L.distance))
+        for typ, fmt, layer, buf, off in self.attrs:
+            lines.append('  attribute %s[%d]: %s (buffer %d, stride %d)'
+                         % (ATTRIBUTE_NAMES[typ] if typ < len(ATTRIBUTE_NAMES) else typ, layer,
+                            GFX_FORMATS[fmt] if fmt < len(GFX_FORMATS) else fmt, buf,
+                            self.vertex_buffers[buf][4]))
+        lines.append('  vertex streams 0x%08X, mesh flags 0x%X, %d effect preload(s), '
+                     'occlusion data: %s' % (struct.unpack_from('<I', self.vertex_streams)[0],
+                                             self.vflags, len(self.mesh_preload),
+                                             'yes' if self.has_occlusion == b'1' else 'no'))
+        return '\n'.join(lines)
 
     # ------------------------------------------------------------ geometry
     def material_of_group(self, gi):
@@ -403,47 +565,66 @@ class TDSMesh:
     def shadow_groups(self, lod=0):
         return sorted({b.group for b in self.lods[lod].shadow})
 
+    @staticmethod
+    def _key(typ, layer):
+        if typ == A_POS:
+            return 'position'
+        if typ == A_NORMAL:
+            return 'normal' if layer == 0 else 'normal%d' % (layer + 1)
+        if typ == A_TANGENT:
+            return 'tangent'
+        if typ == A_WEIGHTS:
+            return 'weights'
+        if typ == A_BONES:
+            return 'bones'
+        if typ == A_COLOR:
+            return 'color%d' % layer
+        if typ == A_UV:
+            return 'uv%d' % layer
+        return 'attr%d_%d' % (typ, layer)
+
     def decode_vertices(self):
-        """dict: name -> array. Names: position, normal, tangent, normal2, color1, uv0, uv1,
-        weights (n,4), bones (n,4)."""
+        """dict: name -> array. Names: position, normal, tangent, normal2, color1, uv0, uv1 ...,
+        weights (n,4, largest first), bones (n,4 indices into the LOD's bone list).
+
+        Formats (GFXPlatformFormat) are read generically; positions are
+        `value * mPositionScale + mPositionOffset` for every position format."""
         nv = self.num_verts
         out = {}
         for typ, fmt, layer, buf, off in self.attrs:
             stride = self.vertex_buffers[buf][4]
             raw = np.frombuffer(self.vb_data[buf], np.uint8).reshape(nv, stride)
-            if fmt == F_UNORM16X4:
-                a = raw[:, off:off + 8].copy().view(np.uint16).astype(np.float64) / 65535.0
-            elif fmt == F_WEIGHTS1010102:
-                v = raw[:, off:off + 4].copy().view(np.uint32).ravel().astype(np.int64)
-                w2 = ((v & 0x3FF) / 1023.0) / 8.0 + (v >> 30) / 8.0
-                w3 = (((v >> 10) & 0x3FF) / 1023.0) / 3.0
-                w4 = (((v >> 20) & 0x3FF) / 1023.0) / 4.0
-                a = np.stack([1.0 - w2 - w3 - w4, w2, w3, w4], 1)
-            elif fmt == F_U8X4:
-                a = raw[:, off:off + 4].astype(np.int64)
-            elif fmt == F_SNORM8X4:
-                a = np.maximum(raw[:, off:off + 4].copy().view(np.int8).astype(np.float64) / 127.0, -1.0)
-            elif fmt == F_UNORM8X4:
-                a = raw[:, off:off + 4].astype(np.float64) / 255.0
-            elif fmt == F_FLOAT2:
-                a = raw[:, off:off + 8].copy().view(np.float32).astype(np.float64)
+            name = GFX_FORMATS[fmt] if 0 <= fmt < len(GFX_FORMATS) else None
+            if name in _SIMPLE:
+                dt, n, norm = _SIMPLE[name]
+                size = np.dtype(dt).itemsize * n
+                a = np.ascontiguousarray(raw[:, off:off + size]).view(dt).reshape(nv, n)
+                a = a.astype(np.float64)
+                if norm:
+                    a = a / norm
+                    if np.dtype(dt).kind == 'i':
+                        a = np.maximum(a, -1.0)
+            elif name == 'UN10x3_UN2':
+                v = np.ascontiguousarray(raw[:, off:off + 4]).view('<u4').ravel().astype(np.int64)
+                x, y, z, w = v & 0x3FF, (v >> 10) & 0x3FF, (v >> 20) & 0x3FF, v >> 30
+                if typ == A_WEIGHTS:
+                    # weights 2-4 (largest first); the first is 1 - the rest
+                    w2 = (x / 1023.0) / 8.0 + w / 8.0
+                    w3 = (y / 1023.0) / 3.0
+                    w4 = (z / 1023.0) / 4.0
+                    a = np.stack([1.0 - w2 - w3 - w4, w2, w3, w4], 1)
+                else:
+                    a = np.stack([x / 1023.0, y / 1023.0, z / 1023.0, w / 3.0], 1)
+                    if typ == A_POS:
+                        # untested (no sample uses it): the 2-bit w scales mPositionWScale
+                        a[:, :3] += a[:, 3:4] * np.array(self.pos_wscale)
             else:
                 continue
             if typ == A_POS:
                 a = a[:, :3] * np.array(self.pos_scale) + np.array(self.pos_offset)
-                out['position'] = a
-            elif typ == A_NORMAL:
-                out['normal' if layer == 0 else 'normal%d' % (layer + 1)] = a
-            elif typ == A_TANGENT:
-                out['tangent'] = a
-            elif typ == A_WEIGHTS:
-                out['weights'] = a
             elif typ == A_BONES:
-                out['bones'] = a
-            elif typ == A_COLOR:
-                out['color%d' % layer] = a
-            elif typ == A_UV:
-                out['uv%d' % layer] = a
+                a = np.round(a).astype(np.int64)
+            out[self._key(typ, layer)] = a
         return out
 
     def encode_vertices(self, v):
@@ -453,49 +634,50 @@ class TDSMesh:
         nv = len(pos)
         lo = pos.min(0)
         hi = pos.max(0)
-        scale = np.where(hi - lo > 1e-12, hi - lo, 1.0)
+        pfmt = next((GFX_FORMATS[a[1]] for a in self.attrs if a[0] == A_POS), 'UN16x4')
+        if pfmt.startswith('F32'):
+            scale, lo = np.ones(3), np.zeros(3)        # floats stored as they are
+        else:
+            scale = np.where(hi - lo > 1e-12, hi - lo, 1.0)
+            self.pos_wscale = [0.0, 0.0, 0.0]
         self.pos_scale = [float(x) for x in scale]
         self.pos_offset = [float(x) for x in lo]
         self.num_verts = nv
+        for vb in self.vertex_buffers:
+            vb[3] = nv
         bufs = [np.zeros((nv, vb[4]), np.uint8) for vb in self.vertex_buffers]
         for typ, fmt, layer, buf, off in self.attrs:
-            key = {A_POS: 'position', A_TANGENT: 'tangent', A_WEIGHTS: 'weights',
-                   A_BONES: 'bones'}.get(typ)
-            if typ == A_NORMAL:
-                key = 'normal' if layer == 0 else 'normal%d' % (layer + 1)
-            elif typ == A_COLOR:
-                key = 'color%d' % layer
-            elif typ == A_UV:
-                key = 'uv%d' % layer
-            a = v.get(key)
+            a = v.get(self._key(typ, layer))
             if a is None:
                 continue
             a = np.asarray(a, np.float64)
+            if a.ndim == 1:
+                a = a[:, None]
+            name = GFX_FORMATS[fmt] if 0 <= fmt < len(GFX_FORMATS) else None
             if typ == A_POS:
-                q = np.clip(np.round((pos - lo) / scale * 65535.0), 0, 65535).astype(np.uint16)
-                b = np.zeros((nv, 4), np.uint16)
-                b[:, :3] = q
-                bufs[buf][:, off:off + 8] = b.view(np.uint8).reshape(nv, 8)
-            elif fmt == F_WEIGHTS1010102:
-                bufs[buf][:, off:off + 4] = pack_weights(a).view(np.uint8).reshape(nv, 4)
-            elif fmt == F_U8X4:
-                b = np.zeros((nv, 4), np.uint8)
-                b[:, :a.shape[1]] = np.clip(a, 0, 255).astype(np.uint8)
-                bufs[buf][:, off:off + 4] = b
-            elif fmt == F_SNORM8X4:
-                b = np.zeros((nv, 4), np.float64)
-                b[:, :min(4, a.shape[1])] = a[:, :4]
-                bufs[buf][:, off:off + 4] = np.clip(np.round(b * 127.0), -127, 127) \
-                    .astype(np.int8).view(np.uint8)
-            elif fmt == F_UNORM8X4:
-                b = np.zeros((nv, 4), np.float64)
-                b[:, :min(4, a.shape[1])] = a[:, :4]
-                bufs[buf][:, off:off + 4] = np.clip(np.round(b * 255.0), 0, 255).astype(np.uint8)
-            elif fmt == F_FLOAT2:
-                bufs[buf][:, off:off + 8] = a[:, :2].astype(np.float32).view(np.uint8).reshape(nv, 8)
+                a = (pos - lo) / scale
+            if name in _SIMPLE:
+                dt, n, norm = _SIMPLE[name]
+                b = np.zeros((nv, n), np.float64)
+                b[:, :min(n, a.shape[1])] = a[:, :n]
+                if norm:
+                    signed = np.dtype(dt).kind == 'i'
+                    b = np.clip(b, -1.0 if signed else 0.0, 1.0) * norm
+                if np.dtype(dt).kind in 'iu':
+                    info = np.iinfo(dt)
+                    b = np.clip(np.round(b), info.min, info.max)
+                data = b.astype(dt).view(np.uint8).reshape(nv, -1)
+            elif name == 'UN10x3_UN2':
+                if typ == A_WEIGHTS:
+                    data = pack_weights(a).view(np.uint8).reshape(nv, 4)
+                else:
+                    q = np.clip(np.round(a[:, :3] * 1023.0), 0, 1023).astype(np.uint32)
+                    vals = q[:, 0] | (q[:, 1] << 10) | (q[:, 2] << 20)
+                    data = vals.astype('<u4').view(np.uint8).reshape(nv, 4)
+            else:
+                continue
+            bufs[buf][:, off:off + data.shape[1]] = data
         self.vb_data = [b.tobytes() for b in bufs]
-        for vb in self.vertex_buffers:
-            vb[3] = nv
 
     def uv_layers(self):
         return sorted(a[2] for a in self.attrs if a[0] == A_UV)
@@ -510,6 +692,12 @@ class TDSMesh:
         self.vertex_buffers.append(vb)
         self.vb_data.append(bytes(self.num_verts * 8))
         self.attrs.append([A_UV, F_FLOAT2, layer, len(self.vertex_buffers) - 1, 0])
+        # mVertexStreams: one bit per attribute present; the game's two UV layers are bits
+        # 28 and 29, so layer k is taken to be bit 28 + k (inferred, not confirmed)
+        bit = 1 << (28 + layer)
+        self.vertex_streams = struct.pack('<I', struct.unpack_from('<I', self.vertex_streams)[0] | bit)
+        for L in self.lods:
+            L.info_flags = struct.pack('<I', struct.unpack_from('<I', L.info_flags)[0] | bit)
 
     # ------------------------------------------------------------- rebuild
     def rebuild(self, verts, group_tris, shadow_groups, bone_hashes=None):
