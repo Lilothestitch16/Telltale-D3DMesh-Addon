@@ -128,10 +128,10 @@ def _set_alpha(p, folder, diffuse):
 
 # ---------------------------------------------------------------------- import
 def import_tds_mesh(context, path, resolver, armature=None, load_textures=True, split='NONE',
-                    uv24='COPY'):
-    from .blender_import import conv_points, _link, split_object
+                    uv24='COPY', layer2=False):
+    from .blender_import import conv_points, _link, split_object, make_layer2_object
     from .blender_material import build_nodes
-    from .blender_uv import UV_LAYER_NAMES
+    from .blender_uv import TDS_LAYER_NAMES as UV_LAYER_NAMES
 
     m = T.TDSMesh.from_file(path)
     folder = os.path.dirname(path)
@@ -171,14 +171,16 @@ def import_tds_mesh(context, path, resolver, armature=None, load_textures=True, 
     loop_v = np.zeros(len(me.loops), np.int32)
     me.loops.foreach_get('vertex_index', loop_v)
 
-    # UVs: the file's UV layer k is the add-on's channel k: 0 = UV1 (colour, normal map),
-    # 1 = UV3 (ink); 2 = UV2 and 3 = UV4 when present. Missing ones start as copies of UV1
+    # UVs: the file's UV layer k is the add-on's channel k and is named UV<k+1> (as the file
+    # and the 3ds Max importer number them): 0 = UV1 (colour, normal map), 1 = UV2 (ink),
+    # 2 = UV3, 3 = UV4 when present. Missing ones start as copies of UV1
+    me['tt_uv_naming'] = 'DS'
     uv1 = v.get('uv0')
     if uv1 is not None:
         per = {k: v.get('uv%d' % k, uv1) for k in range(4)}
         obj_uv_layers = sorted(k for k in range(4) if 'uv%d' % k in v)
         from .blender_import import _want_uv
-        for ch in (0, 2, 1, 3):
+        for ch in (0, 1, 2, 3):
             if not _want_uv(ch, 'uv%d' % ch in v, uv24):
                 continue
             uv = per[ch]
@@ -305,6 +307,8 @@ def import_tds_mesh(context, path, resolver, armature=None, load_textures=True, 
         obj.parent = armature
         mod = obj.modifiers.new('Armature', 'ARMATURE')
         mod.object = armature
+    if layer2:
+        make_layer2_object(context, obj)
     if split in ('MATERIAL', 'SET'):
         parts = split_object(context, obj, split)
         return parts[0]
@@ -612,11 +616,11 @@ def export_tds_mesh(context, objects, path, arm_obj=None, apply_modifiers=True,
     for k in write_uv:
         if k not in L0:
             m.add_uv_layer(k)
-            report('Added UV layer %d (%s) to the mesh' % (k, ('UV1', 'UV3', 'UV2', 'UV4')[k]))
+            report('Added UV layer %d (%s) to the mesh' % (k, ('UV1', 'UV2', 'UV3', 'UV4')[k]))
     for k in (2, 3):
         if has_uv[k] and k not in write_uv:
             report('%s differs from UV1 but the mesh has no UV layer for it (turn on "Add '
-                   'missing UV slots" to add one): not written' % ('UV1', 'UV3', 'UV2', 'UV4')[k])
+                   'missing UV slots" to add one): not written' % ('UV1', 'UV2', 'UV3', 'UV4')[k])
     C_grp = np.concatenate(C_grp)
     V_n2 = np.concatenate(V_n2)
     V_col = np.concatenate(V_col)

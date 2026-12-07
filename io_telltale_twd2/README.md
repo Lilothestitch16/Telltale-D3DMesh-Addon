@@ -6,7 +6,7 @@ Imports and exports Telltale character files from *The Walking Dead: Season Two*
 - Skeletons (`.skl`), written back byte for byte when unchanged
 - Character and material properties (`.prop`) with a full editor
 - Textures (`.d3dtx`) for the material preview, saved as **DDS / PNG / TGA** on request
-- Optional **split by material / triangle set**
+- Meshes **split by triangle set** by default (or by material, or not at all)
 - **Either game's format on export**, and a **Season Two → Definitive Series `.d3dtx` converter**
 - **Baking**: parts that use another character's textures are moved into the target's own textures, so they don't render black in game
 - **JSON dump** of Definitive Series `.d3dmesh` and both games' `.skl` with the engine's field names, for inspecting and comparing files
@@ -35,7 +35,7 @@ The add-on reads the game files you extracted. Keep a character's files together
 
 | You provide | Used for |
 |---|---|
-| The `.d3dmesh` (and its `.skl` with the same name) | Geometry and skeleton; the `.skl` is imported automatically |
+| The `.d3dmesh` and a `.skl` in the same folder | Geometry and skeleton. The `.skl` is imported automatically: the one with the mesh's name, or the character's (`sk54_kenny202.skl` for `sk54_kenny202_head`), or otherwise the one whose bones the mesh uses (`sk54_kenny203_*` meshes get `sk54_kenny203.skl`, or `sk54_kenny202.skl` when that is the only Kenny skeleton). Meshes imported together each get their own character's skeleton |
 | `.d3dtx` textures in the same folder | Material preview, baking, texture saving / conversion. Without them materials are plain |
 | `.prop` files (optional) | Characters (skeleton + all meshes in one go); in the Definitive Series, material names |
 | HashDB files (optional) | Bone, texture and key names. Some are bundled; more can sit next to the mesh or in the folder set in the add-on preferences |
@@ -50,7 +50,7 @@ Unknown names show as `0x<hash>`; leave them as they are and they export back to
 
 You get the mesh, an armature, vertex groups with the bone weights, materials with the textures, and UV layers **UV1–UV4**. If an armature is active, meshes bind to it instead (select a body and a head together to load both onto one skeleton).
 
-**Split the mesh:** set **Split** to *By Material* (one object per material: body, head, hair cap, eyes, mouth…) or *By Triangle Set* (one object per piece the game draws). Parts keep their weights, UVs, normals and materials and stay bound to the skeleton. Selecting any part on export brings the others along.
+**Split the mesh:** by default each mesh is split **By Triangle Set** (one object per piece the game draws). Set **Split** to *By Material* for one object per material (body, head, hair cap, eyes, mouth…) or *None* for a single object. Parts keep their weights, UVs, normals and materials and stay bound to the skeleton. Selecting any part on export brings the others along.
 
 ### Exporting meshes
 *File → Export → Telltale TWD S2 / Definitive Mesh*. Name the file after the mesh you are replacing (e.g. `sk54_kenny202.d3dmesh`): every visible part imported from that mesh is included, so selecting only a new piece can't drop the rest. Hide a part to leave it out.
@@ -96,10 +96,11 @@ Textures already in the Definitive Series format are skipped.
 | Import matching skeleton | on | Import the `.skl` with the mesh's name and bind to it |
 | Bind to selected armature | on | Use the active armature instead |
 | Point bones at children | on | Bones face their children for posing; the game axes are restored on export |
-| Split | None | None / By Material / By Triangle Set |
+| Split | By Triangle Set | None / By Material / By Triangle Set |
 | Show all mesh variants (.prop) | off | Show every mesh variant a `.prop` lists (otherwise one per part) |
 | Properties only (.prop) | off | Load just the properties onto an Empty |
-| UV2 / UV4 | Always | *Always*: make UV2 and UV4 (copies of UV1 where the file has none); *Only if in the file*: only when the mesh stores them; *Never*: UV1 and UV3 only |
+| Extra UV layers | Always | The two layers the game meshes don't use (Season Two UV2 / UV4, Definitive Series UV3 / UV4). *Always*: make them (copies of UV1 where the file has none); *Only if in the file*: only when the mesh stores them; *Never*: UV1 and the ink layer only |
+| UV Layer 2 | Merged into the mesh | *Merged into the mesh*: layer 2 (the ink layer) stays a UV layer of the main object (UV2 for the Definitive Series, UV3 for Season Two). *Separate object*: also make a hidden `<name> (Layer 2)` copy that shows the textures through layer 2, like the 3ds Max importer (never exported) |
 | Load textures | on | Build material previews from the `.d3dtx` files |
 | Save textures as | none | Also write the textures as **DDS** (game compression and mips), **PNG** and/or **TGA** (full size, with alpha) |
 | Texture folder | – | Where saved textures go; empty = `textures` next to the imported file |
@@ -110,6 +111,7 @@ Textures already in the Definitive Series format are skipped.
 |---|---|---|
 | Selected only | on | Export the selected meshes (plus the parts below) |
 | Include all parts of the target mesh | on | Also export visible parts of the mesh you are writing over |
+| Merge UV Layer 2 | on | Merge the UVs of the mesh's `(Layer 2)` object into UV3 before writing, so UV edits made on it are exported |
 | Include split parts | on | Also export the other parts of a split import |
 | Keep objects separate | on | New objects get their own triangle sets |
 | Apply modifiers | on | Except Armature |
@@ -128,16 +130,30 @@ Exports the active armature in the game of the imported `.skl`. An untouched ske
 
 ## UV layers
 
-Every mesh gets **UV1** and **UV3**, and by default **UV2** and **UV4** too (import option *UV2 / UV4*). They are listed in Object Data Properties → *Telltale TWD S2 UV Layers*:
+Every mesh gets **UV1** and its ink layer, and by default the two unused layers too (import option *Extra UV layers*). They are listed in Object Data Properties → *Telltale TWD S2 UV Layers*.
 
-| Channel | Use | Season Two | Definitive Series |
-|---|---|---|---|
-| UV1 | colour and normal map | vertex slot 1 | UV layer 0 |
-| UV3 | ink (detail) | vertex slot 10 | UV layer 1 |
-| UV2 | not used by the game meshes | vertex slot 9 | UV layer 2 |
-| UV4 | not used by the game meshes | vertex slot 11 | UV layer 3 |
+Each game is numbered its own way. Season Two follows Random Talking Bush's 3ds Max importer. The Definitive Series follows the file's layer order, which is also the 3ds Max importer's "Layer 1", "Layer 2" and so on. So the **ink layer is UV3 in Season Two and UV2 in the Definitive Series**:
 
-Channels a file doesn't have start as copies of UV1 (with *UV2 / UV4: Always*); with *Only if in the file* or *Never* they are left out, and **Add UV1-UV4 Layers** in the panel adds them later. On export UV1 and UV3 are always written; UV2 / UV4 only when the mesh has their slot, when edited with *Add missing UV slots*, or always with *Write UV1-UV4*. In the panel you can pick which Blender layer exports as each channel, **Restore Detail Layer** (rebuild UV3 from the original file), **Create UV3 (ink) from UV1** and **Auto Assign**. Tiling UVs are fine.
+| Use | Season Two | Definitive Series |
+|---|---|---|
+| colour and normal map | **UV1** = vertex slot 1 | **UV1** = layer 0 (`TexCoord[0]`) |
+| ink (detail) | **UV3** = vertex slot 10 | **UV2** = layer 1 (`TexCoord[1]`) |
+| not used by the game meshes | **UV2** = vertex slot 9 | **UV3** = layer 2 |
+| not used by the game meshes | **UV4** = vertex slot 11 | **UV4** = layer 3 |
+
+Converting between the games keeps the *use*: a Definitive Series mesh's UV2 (ink) is written to Season Two's slot 10, and the other way round. Meshes imported with versions before 1.29 keep their layer names; what each layer exports as is stored on the mesh.
+
+**UV Layer 2.** By default layer 2 (the Definitive Series' `TexCoord[1]`, Season Two's slot 10) is **merged into the mesh**: it is the main object's UV3 layer, and there is no extra object.
+
+With the import option **UV Layer 2: Separate object** you also get a hidden `<name> (Layer 2)` object, like the 3ds Max importer. Show it from the Outliner.
+- Its `(Layer 2)` materials read every texture through layer 2, so you can see what the ink layer covers. On `sk54_kenny203_bodyNoLeftEyeballSlashed` the slash differs; on `sk54_kenny202` the two layers are identical.
+- It is rigged like the mesh but is never exported.
+- UV edits on it are merged back into the mesh's ink layer on export (export option **Merge UV Layer 2**, on by default).
+- **Merge UV Layer 2** in the UV panel folds it into the main object at any time: its UVs become the ink layer and the separate object is deleted.
+
+Corners are matched exactly across split parts. Only UVs are merged; corners whose geometry changed after import keep their own ink-layer UVs, and you get a warning.
+
+Channels a file doesn't have start as copies of UV1 (with *Extra UV layers: Always*); with *Only if in the file* or *Never* they are left out, and **Add UV1-UV4 Layers** in the panel adds them later. On export UV1 and the ink layer are always written; the other two only when the mesh has their slot, when edited with *Add missing UV slots*, or always with *Write UV1-UV4*. In the panel you can pick which Blender layer exports as each channel, **Restore Detail Layer** (rebuild the ink layer from the original file), **Create ink layer from UV1** and **Auto Assign**. Tiling UVs are fine.
 
 ## Materials
 

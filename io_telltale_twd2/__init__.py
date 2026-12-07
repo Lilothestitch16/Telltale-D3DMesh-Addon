@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Telltale TWD Season Two / Definitive Series (.d3dmesh / .skl)",
     "author": "Claude",
-    "version": (1, 24, 0),
+    "version": (1, 29, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export",
     "description": "Import and export meshes, skeletons and .prop files from Telltale's The Walking Dead: Season Two and The Telltale Definitive Series",
@@ -73,7 +73,51 @@ def _find_skl_for(mesh_path):
         return os.path.join(folder, best[1])
     if len(cands) == 1:
         return os.path.join(folder, cands[0])
-    return None
+    # no name match (sk54_kenny203_*.d3dmesh next to sk54_kenny202.skl): the skeleton whose
+    # bones cover the mesh's bones, the longest shared name prefix breaking ties
+    return _skl_by_bones(mesh_path, folder, base, cands)
+
+
+def _mesh_bone_hashes(mesh_path):
+    with open(mesh_path, 'rb') as f:
+        data = f.read()
+    if data[:4] == b'6VSM':
+        from .tds_mesh import TDSMesh
+        m = TDSMesh.from_bytes(data)
+        return {h for L in m.lods for h in L.bones}
+    from . import d3dmesh as D
+    m = D.D3DMesh.from_bytes(data)
+    return {e['hash'] for pal in m.palettes for e in pal}
+
+
+def _skl_by_bones(mesh_path, folder, base, cands):
+    from .skl import Skeleton
+    try:
+        need = _mesh_bone_hashes(mesh_path)
+    except Exception:
+        return None
+    if not need:
+        return None
+    with open(mesh_path, 'rb') as f:
+        magic = f.read(4)
+    scored = []
+    for fn in cands:
+        p = os.path.join(folder, fn)
+        try:
+            with open(p, 'rb') as f:
+                if f.read(4) != magic:          # same game as the mesh
+                    continue
+            have = {b.hash for b in Skeleton.from_file(p).bones}
+        except Exception:
+            continue
+        cover = len(need & have) / len(need)
+        prefix = len(os.path.commonprefix([base.lower(), os.path.splitext(fn)[0].lower()]))
+        scored.append((cover, prefix, -len(have), fn))
+    if not scored:
+        return None
+    scored.sort(reverse=True)
+    cover, _, _, fn = scored[0]
+    return os.path.join(folder, fn) if cover >= 0.9 else None
 
 
 class TTWD2_OT_import(Operator, ImportHelper):
@@ -108,7 +152,7 @@ class TTWD2_OT_import(Operator, ImportHelper):
                ('MATERIAL', "By Material", "One object per material (head, hair, eyes...)"),
                ('SET', "By Triangle Set", "One object per triangle set, as the game draws them "
                                           "(a material can span several sets)")],
-        default='NONE')
+        default='SET')
     prop_all_variants: BoolProperty(
         name="Show all mesh variants (.prop)",
         description="When importing a .prop, keep every mesh in its 'D3D Mesh List' visible. "
@@ -121,14 +165,25 @@ class TTWD2_OT_import(Operator, ImportHelper):
                     "editing, without the skeleton and meshes",
         default=False)
     import_uv24: EnumProperty(
-        name="UV2 / UV4",
-        description="Whether to make the UV2 and UV4 layers. The game meshes only use UV1 "
-                    "and UV3; UV2 / UV4 hold data only in meshes made with them",
-        items=[('COPY', "Always", "Make UV2 and UV4; where the mesh has none they start as "
+        name="Extra UV layers",
+        description="Whether to make the two UV layers the game meshes don't use: UV2 / UV4 "
+                    "for Season Two, UV3 / UV4 for the Definitive Series (where the ink layer "
+                    "is UV2). They hold data only in meshes made with them",
+        items=[('COPY', "Always", "Make them; where the mesh has none they start as "
                                   "copies of UV1 (not written on export unless changed)"),
-               ('FILE', "Only if in the file", "Make UV2 / UV4 only when the mesh has them"),
-               ('NONE', "Never", "Only UV1 and UV3")],
+               ('FILE', "Only if in the file", "Make them only when the mesh has them"),
+               ('NONE', "Never", "Only UV1 and the ink layer")],
         default='COPY')
+    layer2: EnumProperty(
+        name="UV Layer 2",
+        description="Where the mesh's second UV layer (the ink layer, UV3) goes",
+        items=[('MERGE', "Merged into the mesh", "Keep layer 2 as the UV3 layer of the main "
+                                                "object; no extra object"),
+               ('SEPARATE', "Separate object", "Also make a hidden '<name> (Layer 2)' copy of "
+                                               "each mesh showing the textures through layer "
+                                               "2, like the 3ds Max importer (never exported; "
+                                               "its UV edits merge back on export)")],
+        default='MERGE')
     load_textures: BoolProperty(
         name="Load textures",
         description="Convert .d3dtx textures found next to the mesh and set up materials",
@@ -172,6 +227,7 @@ class TTWD2_OT_import(Operator, ImportHelper):
                     context, p, _resolver(context, os.path.dirname(p)),
                     load_textures=self.load_textures, show_all_variants=self.prop_all_variants,
                     split=self.split, uv24=self.import_uv24,
+                    layer2=(self.layer2 == 'SEPARATE'),
                     point_to_children=self.bones_to_children,
                     import_skeleton=not self.prop_only, import_meshes=not self.prop_only)
                 for n in notes:
@@ -181,17 +237,27 @@ class TTWD2_OT_import(Operator, ImportHelper):
             for p in skls:
                 arm = BI.import_skl(context, p, _resolver(context, os.path.dirname(p)),
                                     point_to_children=self.bones_to_children)
+            # each mesh gets its own character's skeleton (sk54_kenny203_*.d3dmesh ->
+            # sk54_kenny203.skl even when imported together with sk54_kenny202); a skeleton
+            # chosen by the user (selected armature, a .skl or .prop in the selection) is
+            # used for every mesh
+            chosen = arm
+            by_skl = {}
             for p in meshes:
                 res = _resolver(context, os.path.dirname(p))
-                a = arm
+                a = chosen
                 if a is None and self.auto_skeleton:
                     sp = _find_skl_for(p)
                     if sp:
-                        a = arm = BI.import_skl(context, sp, res,
-                                                point_to_children=self.bones_to_children)
+                        key = os.path.normcase(os.path.abspath(sp))
+                        if key not in by_skl:
+                            by_skl[key] = BI.import_skl(
+                                context, sp, res, point_to_children=self.bones_to_children)
+                        a = arm = by_skl[key]
                 obj = BI.import_d3dmesh(context, p, res, armature=a,
                                         load_textures=self.load_textures, split=self.split,
-                                        uv24=self.import_uv24)
+                                        uv24=self.import_uv24,
+                                        layer2=(self.layer2 == 'SEPARATE'))
                 miss = obj.get('tt_missing_textures', '')
                 if miss:
                     self.report({'WARNING'}, 'Textures not found next to the mesh: %s' % miss)
@@ -390,6 +456,11 @@ class TTWD2_OT_export_mesh(Operator, ExportHelper):
                               "or scene it does not normally appear in"),
                ('NONE', "None", "Copy nothing")],
         default='NEW')
+    merge_layer2: BoolProperty(
+        name="Merge UV Layer 2", default=True,
+        description="Before writing, merge the UVs of each exported mesh's '(Layer 2)' "
+                    "object into its UV layer 2 (UV3), so UV edits made on the Layer 2 object "
+                    "are exported. Only UVs are merged")
     include_split_parts: BoolProperty(
         name="Include split parts", default=True,
         description="Also export the other visible parts of a mesh that was split on import, "
@@ -399,8 +470,9 @@ class TTWD2_OT_export_mesh(Operator, ExportHelper):
     def execute(self, context):
         from . import blender_export as BE
         objs = context.selected_objects if self.use_selection else context.scene.objects
-        objs = [o for o in objs if o.type == 'MESH']
-        if not objs and context.active_object and context.active_object.type == 'MESH':
+        objs = [o for o in objs if o.type == 'MESH' and not o.get('tt_layer2_preview')]
+        if not objs and context.active_object and context.active_object.type == 'MESH' \
+                and not context.active_object.get('tt_layer2_preview'):
             objs = [context.active_object]
         target = os.path.basename(bpy.path.ensure_ext(self.filepath, '.d3dmesh')).lower()
         if self.include_target_parts:
@@ -436,6 +508,15 @@ class TTWD2_OT_export_mesh(Operator, ExportHelper):
             return {'CANCELLED'}
         if context.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
+        if self.merge_layer2:
+            from .blender_import import merge_layer2 as _merge_l2
+            links = {o.get('tt_layer2_link') for o in objs} - {None}
+            for o2 in context.scene.objects:
+                if o2.get('tt_layer2_preview') in links:
+                    done, missing, _t = _merge_l2(o2, objs)
+                    if missing:
+                        self.report({'WARNING'}, '%s: %d corners could not be matched to the '
+                                    'mesh; their UV3 is kept' % (o2.name, missing))
         from . import blender_tds as BT
         tpl = bpy.path.abspath(self.template_mesh) if self.template_mesh else ''
         if tpl and not os.path.isfile(tpl):

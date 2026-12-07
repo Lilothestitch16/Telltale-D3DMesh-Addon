@@ -193,7 +193,7 @@ def _want_uv(ch, in_file, uv24):
 
 
 def import_d3dmesh(context, path, resolver, armature=None, load_textures=True,
-                   merge_by_distance=False, split='NONE', uv24='COPY'):
+                   merge_by_distance=False, split='NONE', uv24='COPY', layer2=False):
     """Imports a .d3dmesh. split: 'NONE', 'MATERIAL' or 'SET' (one object per triangle set).
     uv24: UV2 / UV4 layers - 'COPY' always (copies of UV1 where the file has none), 'FILE' only
     where the file has them, 'NONE' never.
@@ -201,7 +201,8 @@ def import_d3dmesh(context, path, resolver, armature=None, load_textures=True,
     from . import blender_tds as BT
     if BT.is_tds_file(path):
         return BT.import_tds_mesh(context, path, resolver, armature=armature,
-                                  load_textures=load_textures, split=split, uv24=uv24)
+                                  load_textures=load_textures, split=split, uv24=uv24,
+                                  layer2=layer2)
     mesh = D.D3DMesh.from_file(path)
     folder = os.path.dirname(path)
     base = os.path.splitext(os.path.basename(path))[0]
@@ -410,6 +411,8 @@ def import_d3dmesh(context, path, resolver, armature=None, load_textures=True,
         mod = obj.modifiers.new('Armature', 'ARMATURE')
         mod.object = armature
     obj['tt_missing_textures'] = ', '.join(missing_tex)
+    if layer2:
+        make_layer2_object(context, obj)
     if split in ('MATERIAL', 'SET'):
         if split == 'SET':
             order = {si: si for si in range(len(mesh.sets))}
@@ -420,6 +423,120 @@ def import_d3dmesh(context, path, resolver, armature=None, load_textures=True,
         parts = split_object(context, obj, split, order)
         return parts[0]
     return obj
+
+
+CORNER_ID = '_tt_corner_id'
+
+
+def layer2_targets(o2, objects):
+    """The mesh objects (split parts included) a Layer 2 object was copied from."""
+    link = o2.get('tt_layer2_preview')
+    return [o for o in objects if o.type == 'MESH' and o is not o2
+            and not o.get('tt_layer2_preview') and link and o.get('tt_layer2_link') == link]
+
+
+def merge_layer2(o2, objects):
+    """Writes the Layer 2 object's layer-2 UVs (its active UV layer) back into UV3 (the mesh's
+    UV layer 2) of the objects it was copied from, matching corners by id. Only UVs are
+    merged. Returns (corners merged, corners of the targets not found in the copy, targets)."""
+    targets = layer2_targets(o2, objects)
+    m2 = o2.data
+    ids2 = m2.attributes.get(CORNER_ID)
+    lay2 = m2.uv_layers.active
+    if not targets or ids2 is None or lay2 is None:
+        return 0, 0, targets
+    n2 = len(m2.loops)
+    k2 = np.zeros(n2, np.int32)
+    ids2.data.foreach_get('value', k2)
+    uv2 = np.zeros(n2 * 2, np.float32)
+    lay2.data.foreach_get('uv', uv2)
+    uv2 = uv2.reshape(-1, 2)
+    table = np.full(int(k2.max()) + 1 if n2 else 1, -1, np.int64)
+    table[k2] = np.arange(n2)
+    done = missing = 0
+    for o in targets:
+        me = o.data
+        ids = me.attributes.get(CORNER_ID)
+        if ids is None:
+            missing += len(me.loops)
+            continue
+        p = getattr(me, 'ttwd2', None)
+        name = p.uv1_layer if p and p.uv1_layer else 'UV3'
+        lay = me.uv_layers.get(name)
+        if lay is None:
+            lay = me.uv_layers.new(name=name, do_init=True)
+            if p is not None:
+                p.uv1_layer = lay.name
+        nl = len(me.loops)
+        k = np.zeros(nl, np.int32)
+        ids.data.foreach_get('value', k)
+        cur = np.zeros(nl * 2, np.float32)
+        lay.data.foreach_get('uv', cur)
+        cur = cur.reshape(-1, 2)
+        src = np.where((k >= 0) & (k < len(table)), table[np.clip(k, 0, len(table) - 1)], -1)
+        ok = src >= 0
+        cur[ok] = uv2[src[ok]]
+        lay.data.foreach_set('uv', cur.ravel())
+        me.update()
+        done += int(ok.sum())
+        missing += int((~ok).sum())
+    return done, missing, targets
+
+
+def make_layer2_object(context, obj):
+    """Preview of the mesh's second UV layer, as the 3ds Max importer shows it: a hidden copy
+    named '<name> (Layer 2)' whose materials read every texture through UV layer 2 (the
+    Definitive Series' TexCoord[1], Season Two's slot 10 = UV3) instead of UV1.
+    It is never exported (tt_layer2_preview). Returns the object or None."""
+    me = obj.data
+    p = getattr(me, 'ttwd2', None)
+    l1 = p.uv0_layer if p and p.uv0_layer else 'UV1'
+    l2 = p.uv1_layer if p and p.uv1_layer else 'UV3'
+    if l2 not in me.uv_layers or l1 not in me.uv_layers:
+        return None
+    # every corner gets an id shared by the copy and (after splitting) the parts, so edits
+    # made on the Layer 2 object can be merged back (merge_layer2)
+    import uuid
+    ids = me.attributes.get(CORNER_ID) or me.attributes.new(CORNER_ID, 'INT', 'CORNER')
+    ids.data.foreach_set('value', np.arange(len(me.loops), dtype=np.int32))
+    link = uuid.uuid4().hex[:12]
+    obj['tt_layer2_link'] = link
+    o2 = obj.copy()
+    o2.data = me.copy()
+    o2.name = '%s (Layer 2)' % obj.name
+    o2.data.name = o2.name
+    for k in [k for k in o2.keys() if k.startswith('tt_')]:
+        del o2[k]
+    o2['tt_layer2_preview'] = link
+    # the copy shows layer 2 everywhere: active / render layer and every texture lookup
+    o2.data.uv_layers.active = o2.data.uv_layers[l2]
+    o2.data.uv_layers[l2].active_render = True
+    copies = {}
+    for slot in o2.material_slots:
+        mat = slot.material
+        if mat is None:
+            continue
+        if mat.name not in copies:
+            m2 = bpy.data.materials.get('%s (Layer 2)' % mat.name)
+            if m2 is None:
+                m2 = mat.copy()
+                m2.name = '%s (Layer 2)' % mat.name
+                if m2.node_tree:
+                    for n in m2.node_tree.nodes:
+                        if n.type in ('UVMAP', 'NORMAL_MAP') and n.uv_map in ('', l1):
+                            n.uv_map = l2
+                        elif n.type == 'TEX_IMAGE' and not n.inputs['Vector'].is_linked:
+                            uvn = m2.node_tree.nodes.new('ShaderNodeUVMap')
+                            uvn.uv_map = l2
+                            uvn.location = (n.location.x - 250, n.location.y)
+                            m2.node_tree.links.new(uvn.outputs[0], n.inputs['Vector'])
+            copies[mat.name] = m2
+        slot.material = copies[mat.name]
+    for col in obj.users_collection:
+        col.objects.link(o2)
+    o2.hide_set(True)
+    o2.hide_render = True
+    return o2
 
 
 def split_object(context, obj, mode, order=None):

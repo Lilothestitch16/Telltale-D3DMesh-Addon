@@ -29,10 +29,34 @@ CHANNEL_LABELS = ['UV1 (diffuse)', 'UV3 (ink / detail)', 'UV2', 'UV4']
 # channels in display order UV1, UV2, UV3, UV4
 DISPLAY_ORDER = [0, 2, 1, 3]
 
+# The Definitive Series numbers its layers in file order (TexCoord[0..3], the 3ds Max
+# importer's "Layer 1", "Layer 2" ...): the ink layer (channel 1) is UV2 there, and file
+# layer 2 is UV3. Channels (and so what is exported where) are the same in both games.
+TDS_LAYER_NAMES = ['UV1', 'UV2', 'UV3', 'UV4']
+TDS_CHANNEL_LABELS = ['UV1 (diffuse)', 'UV2 (ink / detail)', 'UV3', 'UV4']
+TDS_DISPLAY_ORDER = [0, 1, 2, 3]
 
-def default_layer(ch, names):
+
+def is_tds_naming(me):
+    return me is not None and me.get('tt_uv_naming') == 'DS'
+
+
+def layer_names(me=None):
+    """Blender layer name per channel for this mesh (Definitive Series or Season Two)."""
+    return TDS_LAYER_NAMES if is_tds_naming(me) else UV_LAYER_NAMES
+
+
+def channel_labels(me=None):
+    return TDS_CHANNEL_LABELS if is_tds_naming(me) else CHANNEL_LABELS
+
+
+def display_order(me=None):
+    return TDS_DISPLAY_ORDER if is_tds_naming(me) else DISPLAY_ORDER
+
+
+def default_layer(ch, names, me=None):
     """The layer that channel `ch` uses by default: its UVn name, else an old-style name."""
-    for n in [UV_LAYER_NAMES[ch]] + LEGACY_LAYER_NAMES[ch]:
+    for n in [layer_names(me)[ch]] + LEGACY_LAYER_NAMES[ch]:
         if n in names:
             return n
     return None
@@ -96,8 +120,8 @@ def resolve_all_uv_layers(me, uv_names=None):
             out.append(want)
         else:
             if want:
-                notes.append('%s layer "%s" not found' % (D.UV_CHANNEL_NAMES[ch], want))
-            out.append(default_layer(ch, names))
+                notes.append('%s layer "%s" not found' % (layer_names(me)[ch], want))
+            out.append(default_layer(ch, names, me))
     return out, notes
 
 
@@ -114,8 +138,8 @@ def resolve_uv_layers(me, uv_names=None):
     else:
         if want0:
             notes.append('UV1 layer "%s" not found' % want0)
-        if default_layer(0, names):
-            uv0 = default_layer(0, names)
+        if default_layer(0, names, me):
+            uv0 = default_layer(0, names, me)
         else:
             active = None
             for l in me.uv_layers:
@@ -126,8 +150,8 @@ def resolve_uv_layers(me, uv_names=None):
         uv1 = want1
     else:
         if want1:
-            notes.append('UV3 (ink) layer "%s" not found' % want1)
-        uv1 = default_layer(1, names)
+            notes.append('%s (ink) layer "%s" not found' % (layer_names(me)[1], want1))
+        uv1 = default_layer(1, names, me)
     if uv1 == uv0:
         uv1 = None
     return uv0, uv1, notes
@@ -177,7 +201,7 @@ class TTWD2_OT_uv_make_detail(bpy.types.Operator):
         if len(me.uv_layers) >= 8:
             self.report({'ERROR'}, 'Blender allows at most 8 UV layers')
             return {'CANCELLED'}
-        new = me.uv_layers.new(name=DEFAULT_UV1, do_init=False)
+        new = me.uv_layers.new(name=layer_names(me)[1], do_init=False)
         name = new.name
         src = me.uv_layers[uv0]   # re-fetch: adding a layer invalidates references
         buf = [0.0] * (len(src.data) * 2)
@@ -292,13 +316,13 @@ def restore_detail_layer(obj, path):
                 best = cands[0]
             per_loop[li] = uv[best]
 
-    old = default_layer(1, [l.name for l in me.uv_layers])
+    old = default_layer(1, [l.name for l in me.uv_layers], me)
     if old:
         layer = me.uv_layers[old]
     else:
         if len(me.uv_layers) >= 8:
             raise ValueError('Blender allows at most 8 UV layers')
-        layer = me.uv_layers.new(name=DEFAULT_UV1, do_init=False)
+        layer = me.uv_layers.new(name=layer_names(me)[1], do_init=False)
     name = layer.name
     me.uv_layers[name].data.foreach_set('uv', per_loop.astype(np.float32).ravel())
     if not me.ttwd2.uv0_layer:
@@ -326,7 +350,7 @@ class TTWD2_OT_uv_assign_defaults(bpy.types.Operator):
         me.ttwd2.uv0_layer = first
         rest = [n for n in names if n != first]
         order = []
-        for want in UV_LAYER_NAMES[1:]:
+        for want in [layer_names(me)[c] for c in (1, 2, 3)]:
             if want in rest:
                 order.append(want)
         order += [n for n in rest if n not in order]
@@ -346,8 +370,8 @@ def add_all_layers(me):
     src = assigned[0] or names[0]
     buf = np.zeros(len(me.loops) * 2, np.float32)
     me.uv_layers[src].data.foreach_get('uv', buf)
-    for ch in DISPLAY_ORDER:
-        want = UV_LAYER_NAMES[ch]
+    for ch in display_order(me):
+        want = layer_names(me)[ch]
         cur = assigned[ch]
         if cur and cur != want and want not in me.uv_layers and cur in LEGACY_LAYER_NAMES[ch]:
             me.uv_layers[cur].name = want          # old default name -> UVn
@@ -386,6 +410,56 @@ class TTWD2_OT_uv_add_all(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class TTWD2_OT_merge_layer2(bpy.types.Operator):
+    """Merge the '(Layer 2)' object into the main object: its UVs become the mesh's UV layer 2
+    (UV3) and the separate object is removed. Only UVs are merged"""
+    bl_idname = 'ttwd2.merge_layer2'
+    bl_label = 'Merge UV Layer 2'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    delete_layer2: bpy.props.BoolProperty(
+        name='Delete the Layer 2 object', default=True,
+        description='Remove the (Layer 2) object (and its materials if unused) once merged')
+
+    @classmethod
+    def poll(cls, context):
+        return any(o.get('tt_layer2_preview') or o.get('tt_layer2_link')
+                   for o in (context.selected_objects or [context.object]) if o)
+
+    def execute(self, context):
+        from .blender_import import merge_layer2
+        sel = [o for o in (context.selected_objects or [context.object]) if o]
+        links = {o.get('tt_layer2_preview') or o.get('tt_layer2_link') for o in sel} - {None}
+        previews = [o for o in context.scene.objects if o.get('tt_layer2_preview') in links]
+        if not previews:
+            self.report({'ERROR'}, 'No (Layer 2) object found for the selection')
+            return {'CANCELLED'}
+        if context.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        msgs = []
+        for o2 in previews:
+            done, missing, targets = merge_layer2(o2, context.scene.objects)
+            if not targets:
+                self.report({'WARNING'}, '%s: the mesh it was copied from is gone' % o2.name)
+                continue
+            msgs.append('%s: %d corners into %d object(s)' % (o2.name, done, len(targets)))
+            if missing:
+                self.report({'WARNING'}, '%s: %d corners have no match (geometry changed '
+                            'after import); their UV3 is kept' % (o2.name, missing))
+            if self.delete_layer2:
+                mats = [s.material for s in o2.material_slots if s.material]
+                me = o2.data
+                bpy.data.objects.remove(o2)
+                if me.users == 0:
+                    bpy.data.meshes.remove(me)
+                for m in mats:
+                    if m.users == 0:
+                        bpy.data.materials.remove(m)
+        if msgs:
+            self.report({'INFO'}, 'Merged UV layer 2: ' + '; '.join(msgs))
+        return {'FINISHED'}
+
+
 class TTWD2_PT_uv(bpy.types.Panel):
     bl_label = 'Telltale TWD S2 UV Layers'
     bl_space_type = 'PROPERTIES'
@@ -403,14 +477,14 @@ class TTWD2_PT_uv(bpy.types.Panel):
         has = layout_uv_channels(context.object)
         names, notes = resolve_all_uv_layers(me)
         col = lay.column()
-        for ch in DISPLAY_ORDER:
+        for ch in display_order(me):
             row = col.row()
-            row.prop_search(p, 'uv%d_layer' % ch, me, 'uv_layers', text=CHANNEL_LABELS[ch],
+            row.prop_search(p, 'uv%d_layer' % ch, me, 'uv_layers', text=channel_labels(me)[ch],
                             icon='GROUP_UVS')
             if not has[ch]:
                 row.label(text='', icon='INFO')
         box = lay.box()
-        for ch in DISPLAY_ORDER:
+        for ch in display_order(me):
             if not has[ch]:
                 txt = ('no slot in this mesh: written only with "Add missing UV slots" (and if '
                        'it differs from UV1)' if names[ch] else 'not in this mesh layout')
@@ -420,7 +494,7 @@ class TTWD2_PT_uv(bpy.types.Panel):
                 txt = 'copy of ' + names[0]
             else:
                 txt = 'zeros'
-            box.label(text='%s exports: %s' % (D.UV_CHANNEL_NAMES[ch], txt))
+            box.label(text='%s exports: %s' % (layer_names(me)[ch], txt))
         for n in notes:
             box.label(text=n, icon='ERROR')
         if not me.uv_layers:
@@ -431,9 +505,12 @@ class TTWD2_PT_uv(bpy.types.Panel):
         row = col.row(align=True)
         row.operator(TTWD2_OT_uv_assign_defaults.bl_idname)
         row.operator(TTWD2_OT_uv_make_detail.bl_idname)
+        if context.object and (context.object.get('tt_layer2_preview')
+                               or context.object.get('tt_layer2_link')):
+            col.operator(TTWD2_OT_merge_layer2.bl_idname, icon='AUTOMERGE_ON')
 
 
-classes = (TTWD2_MeshProps, TTWD2_OT_uv_add_all, TTWD2_OT_uv_make_detail, TTWD2_OT_uv_restore_detail, TTWD2_OT_uv_assign_defaults, TTWD2_PT_uv)
+classes = (TTWD2_MeshProps, TTWD2_OT_merge_layer2, TTWD2_OT_uv_add_all, TTWD2_OT_uv_make_detail, TTWD2_OT_uv_restore_detail, TTWD2_OT_uv_assign_defaults, TTWD2_PT_uv)
 
 
 def register():
