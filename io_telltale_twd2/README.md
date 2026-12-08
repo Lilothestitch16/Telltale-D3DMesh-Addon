@@ -97,6 +97,28 @@ Properties the `.prop` already has are kept, unless you tick **Replace existing*
 ### Character states (blood, guts, damage)
 The game changes a character's look without changing the mesh. The character `.prop` (e.g. `sk54_kenny203.prop`) has a **`States`** property, and each state overrides material slots while the agent is in that state. For example, `guts` sets *`sk54_kenny202_body - Diffuse Texture`* to `sk54_kenny203_bodyGuts.d3dtx`. The key is the runtime name of the body material's *Diffuse Texture* parameter, so the material stays the same and only that texture is replaced.
 
+**Making or fixing a state**: in the Telltale States panel, **Edit State** adds a state, or sets or removes one of its texture overrides. Pick the state name, the material (any Telltale material in the scene, or type one such as `sk54_luke_body`), the slot and the texture. The key is computed for you: from the material's own parameter table for a Definitive Series material, else as `crc64("<material> - <slot>")`. Each override is listed under its state as `<material> - <slot> = <texture>`, with a ✗ to remove it. A key that matches no material in the scene is flagged with its hash.
+
+**Add Texture State** builds a whole state of `Handle<T3Texture>` overrides in one go. Type the state name and a **texture suffix**, and every material of the character gets the texture `<material><suffix>.d3dtx`, or `<its diffuse texture><suffix>`. For example, the suffix `Guts` maps `sk54_luke_body` to `sk54_luke_bodyGuts.d3dtx` and `sk54_luke_head` to `sk54_luke_headGuts.d3dtx`.
+- Textures are looked for next to the `.prop`, in the materials' texture folders, and in an optional extra folder.
+- With *Names from the HashDB*, a texture that is only in the game's archives also counts.
+- *Materials not in the scene* adds the character's other materials known to the HashDB, e.g. `sk54_luke_bodyMacheteHarness`.
+- *Only materials* limits it to the materials you name. *Whole texture set* adds the `_nm` / `_detail` / `_spec` files. *Replace existing overrides* off keeps what the state already has.
+- The dialog lists every override it will add before you confirm, with ✓ for a material in the scene and ? for one that isn't.
+
+Each state row has a **+** to add one override to that state with Edit State. **Edit State** and **Add Texture State** can also write to **the .prop itself** instead of a state, which sets the character's look before any state. These top-level overrides are listed above the states, each with its own ✗.
+
+With the Diffuse slot, **Whole texture set** (on by default) also sets Normal Map, Detail and Specular Map to the texture's `_nm`, `_detail` and `_spec` files when they are next to it or the `.prop`.
+
+**Merge States** copies the states of another `.prop`, from a file or from an object holding one:
+- You get all of its states, or only the ones you name (e.g. `guts`).
+- A state with the same name has the incoming overrides added (*Merge overrides*; *Replace existing overrides* lets them win), or is swapped whole (*Replace state*).
+- **Move to another material** re-keys every slot of one material onto another, so Kenny's `guts` on `sk54_kenny202_body` becomes `sk54_luke_body - Diffuse Texture` for Luke while keeping its texture.
+
+**The `.prop`'s own overrides**: a character `.prop` can also hold texture overrides outside `States`, at the top level. These give the character's look before any state. For example, `sk54_luke.prop` sets `sk54_luke_body - Diffuse Texture` to `sk54_luke_bodyTired.d3dtx`. The preview applies them under Default and under every state, and a state wins on the same slot. The checkbox next to *texture override(s) of the .prop itself* turns this off.
+
+Keys are named from the scene's materials, and also from the HashDB's texture names of the same character, since a material is named like its diffuse texture. A key whose material isn't in the scene shows **?** and *(not in the scene)*, e.g. `sk54_luke_bodyMacheteHarness - Diffuse Texture`. Import that mesh to see it. A key that names nothing shows ⚠.
+
 Import the character `.prop`, then open **Object Properties → Telltale States** (on the armature or any of its meshes) and click a state to preview it. **Default** goes back. Overrides find their material through its parameter table (Definitive Series) or by name (Season Two). The state textures must be next to the `.prop` or the materials' textures. This is a **preview only**: the materials' texture slots, and so exported meshes, keep the default textures, and the `.prop` (with its `States`) exports byte for byte. The `.prop` editor lists `States` read-only.
 
 ### Character and material properties (.prop)
@@ -219,6 +241,7 @@ The node tree is a Principled-BSDF **preview** (colour × tint × ink, Telltale 
 | "A material uses a shader this mesh does not preload" (Definitive Series) | Use a material of the same kind as the mesh's own (e.g. skin on a body mesh); the eye material only works on meshes that already have eyes |
 | An animation imports onto the wrong armature, or "No armature for this animation" | Select the character's armature (or its mesh) before importing, or import the `.skl` in the same selection |
 | Chore / style / ptable: animations "not found" | Put the referenced `.anm` files in the same folder |
+| A state says "no material has the slot 0x…" | The override's key isn't `<material> - <slot>` of a material in the scene. Remove it (✗) and set it again with **Edit State**, picking the material and slot |
 | A state shows "Textures not found" | Put the state's `.d3dtx` (e.g. `sk54_kenny203_bodyGuts.d3dtx`) next to the character `.prop` or the material's textures |
 | Exported file much smaller than the original | A part was hidden or not selected; check the report's object list |
 

@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Telltale TWD Season Two / Definitive Series (.d3dmesh / .skl)",
     "author": "Claude",
-    "version": (1, 35, 0),
+    "version": (1, 38, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export",
     "description": "Import and export meshes, skeletons and .prop files from Telltale's The Walking Dead: Season Two and The Telltale Definitive Series",
