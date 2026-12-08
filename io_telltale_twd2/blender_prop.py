@@ -159,6 +159,90 @@ _TYPE_ITEMS = _type_enum_items()
 # game data shown read-only: Definitive Series material data, character States
 _READ_ONLY_KINDS = ('materialdata', 'propsetmap')
 
+# export / new .prop format
+GAME_ITEMS = [
+    ('AUTO', 'Automatic', "Keep the imported .prop's game, or use the game of the meshes "
+                          'when there is none'),
+    ('S2', 'Season Two', 'The Walking Dead: Season Two (5VSM)'),
+    ('TDS', 'Definitive Series', 'The Walking Dead: The Telltale Definitive Series (6VSM)'),
+]
+
+
+def _game_choice(choice):
+    return {'TDS': 'TDS', 'DS': 'TDS', 'DEFINITIVE': 'TDS', 'S2': 'S2'}.get(
+        str(choice or '').strip().upper(), 'AUTO')
+
+
+def prop_game(o):
+    """The game a .prop stored on `o` is in ('S2' / 'TDS'), or None."""
+    if o is None or 'tt_prop_meta' not in o:
+        return None
+    try:
+        meta = json.loads(o['tt_prop_meta'])
+        g = meta.get('game')
+        if g in ('S2', 'TDS'):
+            return g
+        return P.game_of_header(bytes.fromhex(meta.get('header') or ''))
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def object_game(o):
+    """Best guess of the game an object came from, from its files and mesh metadata."""
+    if o is None:
+        return None
+    try:
+        meta = json.loads(o.get('tt_mesh_meta', '{}'))
+        if meta.get('game') == 'tds':
+            return 'TDS'
+        if meta.get('game') in ('twd2', 's2'):
+            return 'S2'
+    except (ValueError, TypeError):
+        pass
+    for k in ('tt_source_path', 'tt_skl_path'):
+        v = o.get(k)
+        if isinstance(v, str) and v and os.path.isfile(bpy.path.abspath(v)):
+            try:
+                with open(bpy.path.abspath(v), 'rb') as f:
+                    g = P.game_of_header(f.read(4))
+                if g:
+                    return g
+            except OSError:
+                pass
+    return None
+
+
+def detect_game(context, owner=None):
+    """Automatic format: the stored .prop's game, else the game of the character's files.
+
+    The active object and its descendants are checked first (an armature's meshes), then the
+    rest of the selection and the scene. Defaults to Season Two.
+    """
+    if owner is not None:
+        g = prop_game(owner)
+        if g:
+            return g
+    objs = []
+    if owner is not None:
+        objs.append(owner)
+        try:
+            objs += list(owner.children_recursive)
+        except AttributeError:
+            objs += list(owner.children)
+    objs += list(getattr(context, 'selected_objects', []) or [])
+    if context.object is not None:
+        objs.append(context.object)
+    objs += list(getattr(context.scene, 'objects', []) or [])
+    for o in objs:
+        g = prop_game(o)
+        if g:
+            return g
+    for o in objs:
+        g = object_game(o)
+        if g:
+            return g
+    return 'S2'
+
 
 class TTWD2_PropListItem(bpy.types.PropertyGroup):
     value: StringProperty(name='Value', description='File name (extension optional) or '
@@ -302,14 +386,15 @@ def store_propertyset(obj, ps, names, source_path=''):
     obj.ttwd2_props_index = 0
     obj['tt_prop_meta'] = json.dumps(dict(
         header=(ps.header or P.DEFAULT_HEADER).hex(), version=ps.version, flags=ps.flags,
+        game=P.game_of_header(ps.header) or 'S2',
         parents=['%016x' % x for x in ps.parents], parents_in_list=True, type_order=order,
         raw_tail=ps.raw_tail.hex(), raw_tail_types=ps.raw_tail_types, tail=ps.tail.hex(),
         source=source_path))
 
 
-def new_propertyset(obj, file_name):
-    """Empty property set (parent character.prop) on `obj`."""
-    ps = P.PropertySet()
+def new_propertyset(obj, file_name, game='S2'):
+    """Empty property set (parent character.prop) on `obj`, in the requested game's format."""
+    ps = P.PropertySet.new(game)
     ps.parents = [crc64(n) for n in P.KNOWN_PARENTS]
     store_propertyset(obj, ps, build_name_map(None))
     obj['tt_prop_name'] = file_name
@@ -578,6 +663,7 @@ class TTWD2_OT_prop_new(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     file_name: StringProperty(name='File name', default='new.prop')
+    game: EnumProperty(name='Game', items=GAME_ITEMS, default='AUTO')
     fill_references: BoolProperty(
         name='Add skeleton and meshes',
         description="Add 'Skeleton File' and 'D3D Mesh List' pointing at this armature and "
@@ -601,10 +687,13 @@ class TTWD2_OT_prop_new(bpy.types.Operator):
             o.select_set(True)
             context.view_layer.objects.active = o
         fn = bpy.path.ensure_ext(self.file_name.strip() or 'new', '.prop')
-        new_propertyset(o, fn)
+        game = detect_game(context, o) if _game_choice(self.game) == 'AUTO' \
+            else _game_choice(self.game)
+        new_propertyset(o, fn, game)
         if self.fill_references and o.type == 'ARMATURE':
             sync_references(o)
-        self.report({'INFO'}, 'New property set %s on %s' % (fn, o.name))
+        self.report({'INFO'}, 'New %s property set %s on %s' % (
+            'Definitive Series' if game == 'TDS' else 'Season Two', fn, o.name))
         return {'FINISHED'}
 
 
@@ -1231,13 +1320,22 @@ class TTWD2_OT_prop_texture(bpy.types.Operator):
 
 class TTWD2_OT_prop_export(bpy.types.Operator):
     """Write Telltale properties to a .prop file: those of the active object (or its armature),
-    or a new set built from the selected armature"""
+    or a new set built from the selected armature. Season Two (5VSM) or Definitive Series
+    (6VSM) format, including 6VSM character props for The Walking Dead: The Telltale
+    Definitive Series"""
     bl_idname = 'export_scene.telltale_twd2_prop'
-    bl_label = 'Export TWD S2 (.prop)'
+    bl_label = 'Export TWD S2 / Definitive (.prop)'
     bl_options = {'PRESET'}
     filename_ext = '.prop'
     filepath: StringProperty(subtype='FILE_PATH')
     filter_glob: StringProperty(default='*.prop', options={'HIDDEN'})
+
+    target_game: EnumProperty(
+        name='Game',
+        items=GAME_ITEMS,
+        default='AUTO',
+        description='Format of the written .prop. Automatic keeps an imported .prop\'s game, '
+                    'or follows the Definitive Series meshes of the character')
 
     update_references: BoolProperty(
         name='Update file references',
@@ -1266,7 +1364,9 @@ class TTWD2_OT_prop_export(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def execute(self, context):
+        explicit = _game_choice(self.target_game)
         o = _any_owner(context)
+        target = detect_game(context, o) if explicit == 'AUTO' else explicit
         created = False
         if o is None:
             a = context.object
@@ -1281,7 +1381,10 @@ class TTWD2_OT_prop_export(bpy.types.Operator):
             tpl = find_template_prop(fn, self.filepath)
             if tpl:
                 # the character's real .prop exists: keep all of its properties
-                store_propertyset(a, P.PropertySet.from_file(tpl),
+                tps = P.PropertySet.from_file(tpl)
+                if explicit == 'AUTO':
+                    target = P.game_of_header(tps.header) or target
+                store_propertyset(a, tps,
                                   build_name_map(os.path.dirname(tpl), stem=fn[:-5]), tpl)
                 a['tt_prop_name'] = fn
                 self.report({'INFO'}, 'Based on the existing %s (all its properties kept)'
@@ -1292,7 +1395,7 @@ class TTWD2_OT_prop_export(bpy.types.Operator):
                     for t in notes0:
                         self.report({'WARNING'}, t)
             else:
-                new_propertyset(a, fn)
+                new_propertyset(a, fn, target)
                 sync_references(a)
                 created = True
             o = a
@@ -1301,6 +1404,21 @@ class TTWD2_OT_prop_export(bpy.types.Operator):
             sync_references(o, notes)
         try:
             ps = build_propertyset(o, notes)
+            before = ps.game
+            if target == 'TDS':
+                # 6VSM with the class table the property types call for. A file with property
+                # groups the add-on cannot read keeps the class table it was imported with.
+                if before != 'TDS' or not ps.raw_tail_types:
+                    ps.set_game('TDS')
+            elif ps.is_material:
+                notes.append('A material .prop only exists in the Definitive Series; kept '
+                             'as 6VSM')
+            elif before != 'S2':
+                ps.set_game('S2')
+            if before and before != ps.game:
+                notes.append('Written as %s, not %s' % (
+                    'Definitive Series (6VSM)' if ps.game == 'TDS' else 'Season Two (5VSM)',
+                    'Definitive Series (6VSM)' if before == 'TDS' else 'Season Two (5VSM)'))
             path = bpy.path.ensure_ext(self.filepath, '.prop')
             ps.save(path)
         except Exception as ex:
@@ -1309,7 +1427,9 @@ class TTWD2_OT_prop_export(bpy.types.Operator):
         for n in notes:
             self.report({'INFO'}, n)
         o['tt_prop_name'] = os.path.basename(path)
-        msg = 'Wrote %s (%d properties)' % (os.path.basename(path), len(o.ttwd2_props))
+        msg = 'Wrote %s (%d properties, %s)' % (
+            os.path.basename(path), len(o.ttwd2_props),
+            'Definitive Series' if ps.game == 'TDS' else 'Season Two')
         if created:
             msg += (' - NEW MINIMAL property set (only skeleton + meshes). A game character '
                     'needs its other properties (name, colour, animations, phoneme table): '
@@ -1320,6 +1440,7 @@ class TTWD2_OT_prop_export(bpy.types.Operator):
         return {'FINISHED'}
 
     def draw(self, context):
+        self.layout.prop(self, 'target_game')
         self.layout.prop(self, 'update_references')
         self.layout.prop(self, 'create_if_missing')
 
@@ -1453,6 +1574,10 @@ class TTWD2_PT_prop(bpy.types.Panel):
             lay.label(text='Stored on %s' % o.name, icon='ARMATURE_DATA')
         if 'tt_prop_name' in o:
             lay.prop(o, '["tt_prop_name"]', text='File')
+        g = prop_game(o)
+        lay.label(text='Format: %s' % ('Definitive Series (6VSM)' if g == 'TDS'
+                                       else 'Season Two (5VSM)' if g == 'S2' else 'unknown'),
+                  icon='FILE')
 
         box = lay.box()
         row = box.row()

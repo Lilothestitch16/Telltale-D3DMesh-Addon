@@ -134,11 +134,18 @@ byte for byte for every skeleton tested.
 
 ## .prop (PropertySet)
 
-| Field | Version 1 (character props, both games) | Version 2 (Definitive Series materials) |
-|---|---|---|
-| version, flags | u32 1, u32 0x100 | u32 2, u32 0x04000000 |
-| parents | block: u32 n, n x u64 | inside the single block below |
-| groups | block: u32 type count, groups | one block: u32 n, n parents, u32 type count, groups |
+| Field | Season Two character props | Definitive Series character props | Definitive Series material props |
+|---|---|---|---|
+| container | `5VSM` | `6VSM` | `6VSM` |
+| version, flags | u32 1, u32 0x100 | u32 2, u32 0x100 | u32 2, u32 0x04000000 |
+| parents | block: u32 n, n x u64 | inside the single block below | inside the single block below |
+| groups | block: u32 type count, groups | one block: u32 n, n parents, u32 type count, groups | one block: u32 n, n parents, u32 type count, groups |
+
+The 6VSM class table is part of the header: character props use three fixed entries
+(`PropertySet`, an internal base class and `Symbol`) plus `Color` and `AnimOrChore` when those
+types occur (game props therefore have three to five entries); material props use the
+twelve-entry table (`MATERIAL_HEADER` in `prop.py`). The add-on writes the matching table when
+it converts a character `.prop` for either game.
 
 A group is u64 type hash, u32 count, count x (u64 key hash, value). Value encodings: bool (1 byte `'0'`/`'1'`),
 float, int, Color, Vector2/3/4, Quaternion, String, Symbol (u64), `Handle<...>` (u64 file-name hash),

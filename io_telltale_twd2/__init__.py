@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Telltale TWD Season Two / Definitive Series (.d3dmesh / .skl)",
     "author": "Claude",
-    "version": (1, 38, 0),
+    "version": (1, 39, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export",
     "description": "Import and export meshes, skeletons and .prop files from Telltale's The Walking Dead: Season Two and The Telltale Definitive Series",
@@ -967,7 +967,8 @@ def menu_import(self, context):
 def menu_export(self, context):
     self.layout.operator(TTWD2_OT_export_mesh.bl_idname, text="Telltale TWD S2 / Definitive Mesh (.d3dmesh)")
     self.layout.operator(TTWD2_OT_export_skl.bl_idname, text="Telltale TWD S2 / Definitive Skeleton (.skl)")
-    self.layout.operator("export_scene.telltale_twd2_prop", text="Telltale TWD S2 Properties (.prop)")
+    self.layout.operator("export_scene.telltale_twd2_prop",
+                         text="Telltale TWD S2 / Definitive Properties (.prop)")
     self.layout.operator(TTWD2_OT_convert_d3dtx.bl_idname,
                          text="Telltale .d3dtx: Season Two to Definitive Series")
     self.layout.operator(TTWD2_OT_dump_json.bl_idname,

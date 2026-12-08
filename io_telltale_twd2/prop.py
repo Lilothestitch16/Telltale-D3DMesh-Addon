@@ -2,13 +2,20 @@
 and The Telltale Definitive Series (MSV6).
 
   MSV5 / MSV6 header
-  u32   version (1 = character props, 2 = Definitive Series materials)
-  u32   flags (0x100 / 0x04000000)
+  u32   version (Season Two character props = 1; Definitive Series = 2)
+  u32   flags (0x100 character props / 0x04000000 Definitive Series materials)
   version 1:
     block parents: u32 count, count x u64 hash(parent .prop file name)
     block properties: u32 numTypes,
           numTypes x ( u64 hash(type name), u32 count, count x ( u64 hash(key name), value ) )
   version 2: one block: u32 parent count, parents, u32 numTypes, the type groups
+
+The Definitive Series uses the 6VSM container and version-2 body for both character props
+(e.g. sk54_kenny203.prop, flags 0x100, parent character.prop) and material props (flags
+0x04000000).  Character props have a three- to five-entry class table (three fixed entries
+plus Color and AnimOrChore when those types are used); material props have the twelve-entry
+table in MATERIAL_HEADER below, plus Color / AnimOrChore when the material uses them.  `PropertySet.set_game()` writes either game's container, so a prop
+can be converted on export without rebuilding its properties.
 
 Definitive Series material props (e.g. sk54_kenny202_body.prop; the meshes embed copies with
 two names changed, see tds_material.py) hold:
@@ -316,6 +323,47 @@ class PropertySet:
         self.raw_tail_types = 0    # how many type groups the raw tail holds
         self.tail = b''            # bytes after the property block
 
+    @property
+    def game(self):
+        """'S2' or 'TDS' (None when the header is missing)."""
+        return game_of_header(self.header)
+
+    @property
+    def is_material(self):
+        return (self.material_data() is not None
+                or bool(self.flags & TDS_MATERIAL_FLAGS))
+
+    @classmethod
+    def new(cls, game='S2'):
+        """An empty property set in either game's container format."""
+        ps = cls()
+        ps.set_game(game)
+        return ps
+
+    def set_game(self, game):
+        """Write this property set in Season Two or Definitive Series format.
+
+        Character props become a 6VSM / version-2 property set for the Definitive Series and
+        a 5VSM / version-1 one for Season Two. Material property sets (T3MaterialData) only
+        exist in the Definitive Series and keep their material header. Returns the new game.
+        """
+        tds = str(game or '').strip().lower() in ('tds', 'ds', 'definitive',
+                                                  'definitive series', '6vsm')
+        if self.is_material:
+            self.version = 2
+            self.flags = TDS_MATERIAL_FLAGS
+            self.header = tds_material_header(self.groups)
+            return 'TDS'
+        if tds:
+            self.version = TDS_CHARACTER_VERSION
+            self.flags = TDS_CHARACTER_FLAGS
+            self.header = tds_character_header(self.groups)
+            return 'TDS'
+        self.version = 1
+        self.flags = 0x100
+        self.header = DEFAULT_HEADER
+        return 'S2'
+
     @classmethod
     def from_file(cls, path):
         with open(path, 'rb') as f:
@@ -437,6 +485,80 @@ MATERIAL_HEADER = bytes.fromhex(
     '6e8ed6bfb717e2b8189f40e2b112fa81d9278367ab7c3e12ff2f30df0c6b781c1fdd24bb'
     'f287f1e0ed180f4a6a0b71a717a161c5fa0c79fad4c148fbf230753d10333510ecacd2f6'
     '88ee2464daa2ab25ed7e909df6ebd0cf7890f6de')
+
+# Definitive Series character .prop class table (from the game's own character props).
+# The first three entries are always present; Color and AnimOrChore are added when the file
+# uses them (the game's props list between three and five entries this way).
+TDS_CLASS_CORE = (
+    (0xcd75DC4F6B9F15D2, 0x21F2BCC9),       # PropertySet
+    (0x84283CB979D71641, 0x0527D6BF),
+    (0x004F023463D89FB0, 0xB539B0FF),       # Symbol
+)
+TDS_CLASS_BY_TYPE = {
+    'Color': (0xC16762F7763D62AB, 0x3514876C),
+    'AnimOrChore': (0xA5B4E0529A022754, 0xDC82A3DC),
+}
+TDS_CHARACTER_VERSION = 2
+TDS_CHARACTER_FLAGS = 0x100
+TDS_MATERIAL_FLAGS = 0x04000000
+
+
+def game_of_header(header):
+    """'S2' for a 5VSM header, 'TDS' for a 6VSM header, else None."""
+    magic = bytes(header or b'')[:4]
+    if magic == b'6VSM':
+        return 'TDS'
+    if magic == b'5VSM':
+        return 'S2'
+    return None
+
+
+def is_tds_header(header):
+    return game_of_header(header) == 'TDS'
+
+
+def make_header(magic, classes):
+    """MSV/SKV header: magic, three size fields, class count and (hash, u32) classes."""
+    h = bytearray(struct.pack('<4sIII', magic, 0, 0, 0))
+    h += struct.pack('<I', len(classes))
+    for th, aux in classes:
+        h += struct.pack('<QI', th, aux)
+    return bytes(h)
+
+
+def _header_classes(header):
+    """[(type hash, u32)] of an MSV header's class table."""
+    nc = struct.unpack_from('<I', header, 16)[0]
+    return [struct.unpack_from('<QI', header, 20 + 12 * i) for i in range(nc)]
+
+
+def _with_value_classes(classes, groups, at=3):
+    """Insert Color / AnimOrChore class entries when the property groups use those types."""
+    used = {TYPE_BY_HASH.get(th) for th, _props in groups}
+    extra = [TDS_CLASS_BY_TYPE[n] for n in ('Color', 'AnimOrChore') if n in used]
+    if extra:
+        classes = list(classes[:at]) + extra + list(classes[at:])
+    return classes
+
+
+def tds_character_header(groups=()):
+    """The 6VSM character header with a class table matching the property groups."""
+    return make_header(b'6VSM', _with_value_classes(TDS_CLASS_CORE, groups))
+
+
+# Header of an empty Definitive Series character .prop (three-entry class table)
+TDS_CHARACTER_HEADER = tds_character_header()
+
+# The material class table is the game's twelve entries, plus Color / AnimOrChore when the
+# material uses them (the game's sk54_johnny_hairAlpha.prop has thirteen entries).
+TDS_MATERIAL_CLASSES = _header_classes(MATERIAL_HEADER)
+
+
+def tds_material_header(groups=()):
+    return make_header(b'6VSM', _with_value_classes(TDS_MATERIAL_CLASSES, groups))
+
+
+TDS_MATERIAL_HEADER = tds_material_header()
 
 
 def _wrap(header, data):

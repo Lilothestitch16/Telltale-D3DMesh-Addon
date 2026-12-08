@@ -4,7 +4,7 @@ Imports and exports Telltale character files from *The Walking Dead: Season Two*
 
 - Meshes (`.d3dmesh`) with normals, all four UV channels (UV1–UV4), bone weights and materials
 - Skeletons (`.skl`), written back byte for byte when unchanged
-- Character and material properties (`.prop`) with a full editor, and **character states** (`guts`, `bloody`, `headDamageA` …) previewed in Blender
+- Character and material properties (`.prop`) with a full editor, Definitive Series **6VSM character props** as well as Season Two 5VSM, and **character states** (`guts`, `bloody`, `headDamageA` …) previewed in Blender
 - Textures (`.d3dtx`) for the material preview, saved as **DDS / PNG / TGA** on request
 - Meshes **split by triangle set** by default (or by material, or not at all)
 - **Either game's format on export**, and a **Season Two → Definitive Series `.d3dtx` converter**
@@ -27,7 +27,7 @@ Package: `io_telltale_twd2.zip` (Blender 4.2+, developed and tested against Blen
    - **Import → Telltale TWD S2 / Definitive Series (.d3dmesh/.skl/.prop)** – meshes, skeletons, characters
    - **Export → Telltale TWD S2 / Definitive Mesh (.d3dmesh)**
    - **Export → Telltale TWD S2 / Definitive Skeleton (.skl)**
-   - **Export → Telltale TWD S2 Properties (.prop)**
+   - **Export → Telltale TWD S2 / Definitive Properties (.prop)**
    - **Export → Telltale .d3dtx: Season Two to Definitive Series** – the texture converter
 
 `.d3dmesh`, `.skl` and `.prop` files can also be dragged into the 3D view.
@@ -122,7 +122,9 @@ Keys are named from the scene's materials, and also from the HashDB's texture na
 Import the character `.prop`, then open **Object Properties → Telltale States** (on the armature or any of its meshes) and click a state to preview it. **Default** goes back. Overrides find their material through its parameter table (Definitive Series) or by name (Season Two). The state textures must be next to the `.prop` or the materials' textures. This is a **preview only**: the materials' texture slots, and so exported meshes, keep the default textures, and the `.prop` (with its `States`) exports byte for byte. The `.prop` editor lists `States` read-only.
 
 ### Character and material properties (.prop)
-Import a character `.prop` to get its skeleton and every mesh it lists, or tick *Properties only*. Edit it in **Object Properties → Telltale .prop**: add, remove, rename, retype and reorder properties, edit values (numbers, colours, vectors, file names, animation/chore, lists), set parents, and **Update File References** to point the `.prop` at the armature and meshes. Definitive Series material props open with named texture keys (*Material - Diffuse Texture* …); their compiled shader data is kept as it is. Export with **Export → Telltale TWD S2 Properties**; an unedited `.prop` is written back byte for byte.
+Import a character `.prop` to get its skeleton and every mesh it lists, or tick *Properties only*. Edit it in **Object Properties → Telltale .prop**: add, remove, rename, retype and reorder properties, edit values (numbers, colours, vectors, file names, animation/chore, lists), set parents, and **Update File References** to point the `.prop` at the armature and meshes. Definitive Series material props open with named texture keys (*Material - Diffuse Texture* …); their compiled shader data is kept as it is. Export with **Export → Telltale TWD S2 / Definitive Properties**; an unedited `.prop` is written back byte for byte.
+
+**Game format.** The export dialog has a **Game** option: *Automatic* (default), *Season Two* or *Definitive Series*. Automatic keeps an imported `.prop`'s own game and otherwise follows the character's meshes, so a Definitive Series character gets a 6VSM `.prop` and a Season Two one gets 5VSM. Choosing *Definitive Series* converts an existing Season Two character `.prop` to the Definitive Series container (6VSM, version 2, the class table the game expects) without changing its properties; *Season Two* converts the other way. New `.prop` sets made with **New** have the same **Game** choice, and the panel shows the current file's format. Definitive Series material `.prop` files (with `T3MaterialData`) stay 6VSM, since Season Two has no such material format.
 
 ### Textures on their own
 **Export → Telltale .d3dtx: Season Two to Definitive Series** converts one or more Season Two textures (multi-select works) into the Definitive Series format with mip maps, by default into a `definitive` folder next to them.
