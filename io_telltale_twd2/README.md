@@ -1,15 +1,18 @@
-# The Walking Dead: Season Two / The Telltale Definitive Series – .d3dmesh / .skl / .prop / .d3dtx (Blender Add-on)
+# The Walking Dead: Season Two / The Telltale Definitive Series – .d3dmesh / .skl / .prop / .d3dtx / .anm / .chore / .scene (Blender Add-on)
 
 Imports and exports Telltale character files from *The Walking Dead: Season Two* ("5VSM") and *The Walking Dead: The Telltale Definitive Series* ("6VSM") straight in Blender – no other tools needed.
 
 - Meshes (`.d3dmesh`) with normals, all four UV channels (UV1–UV4), bone weights and materials
 - Skeletons (`.skl`), written back byte for byte when unchanged
-- Character and material properties (`.prop`) with a full editor
+- Character and material properties (`.prop`) with a full editor, and **character states** (`guts`, `bloody`, `headDamageA` …) previewed in Blender
 - Textures (`.d3dtx`) for the material preview, saved as **DDS / PNG / TGA** on request
 - Meshes **split by triangle set** by default (or by material, or not at all)
 - **Either game's format on export**, and a **Season Two → Definitive Series `.d3dtx` converter**
 - **Baking**: parts that use another character's textures are moved into the target's own textures, so they don't render black in game
-- **JSON dump** of Definitive Series `.d3dmesh` and both games' `.skl` with the engine's field names, for inspecting and comparing files
+- **Animations** (`.anm`) on the imported skeleton, and **chores** (`.chore`) as NLA strips at their block times
+- **Scenes** (`.scene`): every agent placed at its scene position, with its model when the file is next to the scene
+- **Phoneme tables** (`.ptable`) and **style guides** (`.style`): their animations imported as actions
+- **JSON dump** of meshes, skeletons, animations, chores, scenes, style guides and phoneme tables with the engine's field names, for inspecting and comparing files
 - **Definitive Series meshes parsed field by field** with the engine's own names (`TelltaleD3DMeshHeaderV55`, `T3MeshLOD`, `T3MeshBatch`, `T3MeshEffectPreload` …) and every vertex format (`GFXPlatformFormat`) read and written generically
 
 Package: `io_telltale_twd2.zip` (Blender 4.2+, developed and tested against Blender 5.1). Needs only numpy, which Blender ships.
@@ -70,7 +73,31 @@ Files are recognised automatically. Materials come from the copies stored in the
 Set **Game** to *Season Two* or *Definitive Series* and **Template .d3dmesh** to a mesh of that game (e.g. the Definitive Series `sk54_kenny202.d3dmesh`). Materials whose colour texture matches one of the template's become that material. Season Two can't read Definitive Series textures; Season Two textures are converted on Definitive Series export.
 
 ### Inspecting files (JSON)
-**Export → Telltale Definitive .d3dmesh / .skl header (.json)** writes `<file>.json` next to each selected file (multi-select works). It uses the engine's field names and the same layout as the C++ tool's JSON: `metaHeader`, then `d3dmeshHeader` or `skeleton`. Bone, texture and type names are resolved where the HashDB or a known type name gives one. **Include vertex data** adds `d3dmeshData`, which holds the index buffers and the decoded positions, normals, weights, colours and UVs. `bytesLeftInFile` is 0 when every byte was accounted for. Meshes must be Definitive Series; skeletons can be from either game.
+**Export → Telltale file contents (.json)** writes `<file>.json` next to each selected file (multi-select works). It uses the engine's field names and the same layout as the C++ tool's JSON: `metaHeader`, then `d3dmeshHeader` or `skeleton`. `.anm` files list every bone track's keys, and `.chore` / `.scene` / `.style` / `.ptable` files list their resources, agents, entries and the files they refer to. Bone, texture and type names are resolved where the HashDB or a known type name gives one. **Include vertex data** adds `d3dmeshData`, which holds the index buffers and the decoded positions, normals, weights, colours and UVs. `bytesLeftInFile` is 0 when every byte was accounted for. Meshes must be Definitive Series; skeletons can be from either game.
+
+### Animations, chores, scenes, phoneme tables, style guides
+- **`.anm`**: import it with the character's skeleton (or mesh) in the same selection, or with the armature selected. It becomes an Action on that armature; otherwise it goes on the scene armature sharing the most bones with it. Timing follows the scene's frame rate, and the frame range is set to the animation. Bones the skeleton lacks are listed.
+- **`.chore`**: each Animation resource whose `.anm` is next to the chore is put on its agent's armature as an NLA strip. Strips start at the resource block's start time and keep its scale and looping. Animations that aren't there are listed by hash.
+- **`.scene`**: a collection named after the scene with one empty per agent (cameras, lights, props, characters) at its *Scene: Location Info* transform; attached agents are parented. With *Scene: import agent models* (on), an agent whose `<agent>.prop`, parent `.prop` or `<agent>.d3dmesh` is next to the scene gets that model, skeleton included, under its empty.
+- **`.ptable` / `.style`**: the animations they use (phonemes; idles, talking idles and acting resources) are imported as Actions with a fake user, named `<file> <phoneme or entry>`, when the `.anm` files are next to them.
+- Handles are named by CRC from the files in the same folder, so keep a character's `.anm` / `.chore` files together.
+
+### Adding and merging material data (T3MaterialData)
+In the `.prop` editor, **Add / Merge Material Data** copies a Definitive Series material into the `.prop`. The source is a material `.prop` file or a Blender material imported from a Definitive Series mesh; a mesh's embedded copy is converted back to its `.prop` form first. There are two modes:
+- **Add T3MaterialData** copies only the material data: shader, parameter names and runtime names.
+- **Merge material** copies every property: material data, texture slots, *Use …* switches and values.
+
+Properties the `.prop` already has are kept, unless you tick **Replace existing**. **Rename to this .prop** (on by default) gives the material data the target `.prop`'s name. Its runtime names follow, so `<name> - Diffuse Texture` is what a state or mesh refers to. Merging into a new, empty `.prop` makes it a material `.prop`: version 2, with the source's header and parents. Merging `sk54_kenny202_body.prop` into an empty `sk54_kenny202_body.prop` writes the original back byte for byte. T3MaterialData can't be typed in by hand or retyped; this tool is how it gets into a `.prop`.
+
+### Adding and merging textures (T3Texture)
+**Add / Merge Textures** in the `.prop` editor sets `Handle<T3Texture>` slots:
+- **Add texture**: pick a slot (Diffuse, Normal Map, Detail (Ink), Specular Map, Ink, or *Other key…*) and a `.d3dtx` file or texture name. An empty texture clears the slot. With *Copy texture next to the .prop* the file is copied beside the `.prop`; a Season Two texture is converted to the Definitive Series format when the `.prop` is a material `.prop`. Setting the Specular Map also turns on *Material - Use Specular Map*.
+- **Merge textures**: copies every texture slot of a material `.prop` file or a Blender material (Definitive Series: its material's slots; Season Two: its Diffuse / Normal Map / Detail textures). With *Replace existing* off, only empty slots are filled.
+
+### Character states (blood, guts, damage)
+The game changes a character's look without changing the mesh. The character `.prop` (e.g. `sk54_kenny203.prop`) has a **`States`** property, and each state overrides material slots while the agent is in that state. For example, `guts` sets *`sk54_kenny202_body - Diffuse Texture`* to `sk54_kenny203_bodyGuts.d3dtx`. The key is the runtime name of the body material's *Diffuse Texture* parameter, so the material stays the same and only that texture is replaced.
+
+Import the character `.prop`, then open **Object Properties → Telltale States** (on the armature or any of its meshes) and click a state to preview it. **Default** goes back. Overrides find their material through its parameter table (Definitive Series) or by name (Season Two). The state textures must be next to the `.prop` or the materials' textures. This is a **preview only**: the materials' texture slots, and so exported meshes, keep the default textures, and the `.prop` (with its `States`) exports byte for byte. The `.prop` editor lists `States` read-only.
 
 ### Character and material properties (.prop)
 Import a character `.prop` to get its skeleton and every mesh it lists, or tick *Properties only*. Edit it in **Object Properties → Telltale .prop**: add, remove, rename, retype and reorder properties, edit values (numbers, colours, vectors, file names, animation/chore, lists), set parents, and **Update File References** to point the `.prop` at the armature and meshes. Definitive Series material props open with named texture keys (*Material - Diffuse Texture* …); their compiled shader data is kept as it is. Export with **Export → Telltale TWD S2 Properties**; an unedited `.prop` is written back byte for byte.
@@ -175,7 +202,9 @@ The node tree is a Principled-BSDF **preview** (colour × tint × ink, Telltale 
 - **Definitive Series meshes with several LODs** were not seen; only LOD 0 is exported.
 - **65535 vertices** per mesh (16-bit indices). Every vertex of a skinned mesh needs a bone weight (unweighted ones go to the root bone, with a warning).
 - **Bones missing from the target skeleton** (e.g. Luke's 34 face bones on Kenny) are dropped from a part's weights.
-- No animations (`.anm`, `.chore`) and no scenes.
+- **Animations import only** (no `.anm` / `.chore` export). Keys are linear; the game's own interpolation is not reproduced.
+- **Scenes**: agents are placed and their models imported, but lights, cameras and the other agent properties are not turned into Blender lights / cameras.
+- **Style guides** are read as named entries with their animations; weights, ranges and transitions are not decoded.
 
 ## Troubleshooting
 
@@ -188,13 +217,20 @@ The node tree is a Principled-BSDF **preview** (colour × tint × ink, Telltale 
 | Definitive Series export: "No Definitive Series mesh to use as a template" | Import the original mesh first, or set *Template .d3dmesh* |
 | "The template is a Season Two mesh" (or the reverse) | Pick a template of the game set in *Game* |
 | "A material uses a shader this mesh does not preload" (Definitive Series) | Use a material of the same kind as the mesh's own (e.g. skin on a body mesh); the eye material only works on meshes that already have eyes |
+| An animation imports onto the wrong armature, or "No armature for this animation" | Select the character's armature (or its mesh) before importing, or import the `.skl` in the same selection |
+| Chore / style / ptable: animations "not found" | Put the referenced `.anm` files in the same folder |
+| A state shows "Textures not found" | Put the state's `.d3dtx` (e.g. `sk54_kenny203_bodyGuts.d3dtx`) next to the character `.prop` or the material's textures |
 | Exported file much smaller than the original | A part was hidden or not selected; check the report's object list |
 
 Messages appear in the status bar and in Window → Toggle System Console.
 
 ## Notes
 
-Reverse-engineering notes (container, hashes, Definitive Series header fields by their engine names, both games' mesh / skeleton / texture / `.prop` layouts, UV channels, material names, transparency, ink, baking) are in `FORMAT_NOTES.md`.
+Reverse-engineering notes (container, hashes, Definitive Series header fields by their engine names, both games' mesh / skeleton / texture / `.prop` layouts, animations, chores, scenes, style guides, phoneme tables, UV channels, material names, transparency, ink, baking) are in `FORMAT_NOTES.md`.
+
+Credits: the compressed animation decoding (`CompressedSkeletonPoseKeys2`) follows [TelltaleChimera](https://github.com/asilz/TelltaleChimera) by Asil Zogby (MIT), corrected here for the rotation component order and delta order. Field names and member order of the chore, scene, style guide and phoneme table types come from Lucas Saragosa's [TelltaleToolLib](https://github.com/LucasSaragosa/TelltaleToolLib).
+
+Animations, chores, scenes, style guides and phoneme tables: `sk54_idle_kenny200.anm`, `sk54_idle_kenny200AngryA.chore`, `adv_hardwareStoreExterior.scene`, `KENNY-BODY.style`, `sk54_kenny202.ptable` (Definitive Series).
 
 Tested on: `sk54_kenny202`, all `sk54_kenny203` body/head variants, `sk54_luke_body`, their skeletons and `.prop` files (Season Two), and `sk54_kenny202`, `sk54_luke_body`, `sk54_kenny203_bodyNoLeftEyeballSlashed`, their skeletons and seven `.prop` files (Definitive Series). Round trips are checked in Blender; in-game results depend on your mod setup.
 

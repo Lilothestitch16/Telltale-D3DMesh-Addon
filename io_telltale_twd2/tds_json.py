@@ -236,15 +236,39 @@ def skeleton_json(path, resolver=None):
             'bytesLeftInFile': bytes_left(data)}
 
 
+def anm_json(path, resolver=None):
+    from .anm import Animation, TYPE_NAMES as ANM_TYPES, TANGENT_MODES
+    with open(path, 'rb') as f:
+        data = f.read()
+    a = Animation.from_bytes(data)
+    nm = (lambda h: resolver.bone(h)) if resolver else _h
+    return {'metaHeader': meta_header(data),
+            'animation': {'mVersion': a.version, 'mFlags': a.flags, 'mName': _h(a.name),
+                          'mLength': a.length, 'mAdditiveMask': a.additive_mask,
+                          'valueTypes': [{'type': ANM_TYPES.get(t, _h(t)), 'count': n,
+                                          'version': v} for t, n, v in a.types],
+                          'tracks': [{'bone': nm(h), 'relativeTranslation': tr.relative,
+                                      'rotationKeys': [[t, list(q)] for t, q in tr.rot],
+                                      'translationKeys': [[t, list(v)] for t, v in tr.loc]}
+                                     for h, tr in a.tracks.items()]},
+            'bytesLeftInFile': bytes_left(data)}
+
+
 def dump(path, out_path=None, resolver=None, include_data=False):
     """Writes <file>.json next to the file (or to out_path); returns the path."""
     low = path.lower()
-    if low.endswith('.skl'):
+    if low.endswith(('.ptable', '.chore', '.scene', '.style')):
+        from . import tt_formats
+        d = tt_formats.describe(path, resolver)
+    elif low.endswith('.anm'):
+        d = anm_json(path, resolver)
+    elif low.endswith('.skl'):
         d = skeleton_json(path, resolver)
     elif low.endswith('.d3dmesh'):
         d = mesh_json(path, resolver, include_data)
     else:
-        raise ValueError('Only .d3dmesh and .skl files can be dumped')
+        raise ValueError('Only .d3dmesh, .skl, .anm, .chore, .scene, .style and .ptable '
+                         'files can be dumped')
     out_path = out_path or path + '.json'
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(d, f, indent=2)

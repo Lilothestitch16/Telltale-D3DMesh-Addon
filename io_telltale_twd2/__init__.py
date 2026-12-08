@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Telltale TWD Season Two / Definitive Series (.d3dmesh / .skl)",
     "author": "Claude",
-    "version": (1, 31, 0),
+    "version": (1, 35, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export",
     "description": "Import and export meshes, skeletons and .prop files from Telltale's The Walking Dead: Season Two and The Telltale Definitive Series",
@@ -121,12 +121,21 @@ def _skl_by_bones(mesh_path, folder, base, cands):
 
 
 class TTWD2_OT_import(Operator, ImportHelper):
-    """Import Telltale The Walking Dead: Season Two / Definitive Series meshes (.d3dmesh), skeletons (.skl) and .prop files"""
+    """Import Telltale The Walking Dead: Season Two / Definitive Series meshes (.d3dmesh), skeletons (.skl), .prop files, animations (.anm, .chore), scenes (.scene), phoneme tables (.ptable) and style guides (.style)"""
     bl_idname = "import_scene.telltale_twd2"
-    bl_label = "Import TWD S2 / Definitive (.d3dmesh/.skl/.prop)"
+    bl_label = "Import TWD S2 / Definitive (.d3dmesh/.skl/.prop/.anm/.chore/.scene)"
     bl_options = {'REGISTER', 'UNDO', 'PRESET'}
 
-    filter_glob: StringProperty(default="*.d3dmesh;*.skl;*.prop", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.d3dmesh;*.skl;*.prop;*.anm;*.chore;*.scene;*.ptable;*.style",
+                                options={'HIDDEN'})
+    scene_models: BoolProperty(
+        name="Scene: import agent models", default=True,
+        description="For a .scene, also import each agent's model when its .prop or "
+                    ".d3dmesh is in the scene's folder (placed at the agent)")
+    anim_to_selected: BoolProperty(
+        name="Animations on the selected armature", default=True,
+        description="Put .anm / .chore animations on the active armature (or the active "
+                    "mesh's); otherwise on the armature sharing the most bones with them")
     files: CollectionProperty(type=OperatorFileListElement, options={'HIDDEN', 'SKIP_SAVE'})
     directory: StringProperty(subtype='DIR_PATH', options={'HIDDEN', 'SKIP_SAVE'})
 
@@ -214,6 +223,9 @@ class TTWD2_OT_import(Operator, ImportHelper):
         props = [p for p in paths if p.lower().endswith('.prop')]
         skls = [p for p in paths if p.lower().endswith('.skl')]
         meshes = [p for p in paths if p.lower().endswith('.d3dmesh')]
+        ends = lambda e: [p for p in paths if p.lower().endswith(e)]
+        scenes, anms, chores = ends('.scene'), ends('.anm'), ends('.chore')
+        tables, styles = ends('.ptable'), ends('.style')
         from . import blender_import as BI
         arm = None
         act = context.view_layer.objects.active
@@ -264,6 +276,7 @@ class TTWD2_OT_import(Operator, ImportHelper):
                 unnamed = [g.name for g in obj.vertex_groups if g.name.startswith('0x')]
                 if unnamed:
                     self.report({'WARNING'}, '%d bone names unresolved (HashDB missing?)' % len(unnamed))
+            self._import_more(context, scenes, anms, chores, tables, styles, arm, act)
         except Exception as ex:
             traceback.print_exc()
             self.report({'ERROR'}, 'Import failed: %s' % ex)
@@ -272,6 +285,53 @@ class TTWD2_OT_import(Operator, ImportHelper):
             new = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
             self._save_textures(new, paths[0] if paths else self.filepath)
         return {'FINISHED'}
+
+    def _import_more(self, context, scenes, anms, chores, tables, styles, arm, act):
+        """Scenes, then animations (.anm, .chore) and the animations of phoneme tables /
+        style guides."""
+        from . import blender_anim as BA
+        from . import blender_scene as BS
+        for p in scenes:
+            _c, lines = BS.import_scene(
+                context, p, _resolver(context, os.path.dirname(p)),
+                import_models=self.scene_models,
+                model_kwargs=dict(load_textures=self.load_textures, split=self.split,
+                                  uv24=self.import_uv24))
+            for ln in lines:
+                self.report({'INFO'}, ln)
+        target = arm
+        if target is None and self.anim_to_selected and act is not None:
+            if act.type == 'ARMATURE':
+                target = act
+            elif act.type == 'MESH' and act.parent and act.parent.type == 'ARMATURE':
+                target = act.parent
+        for p in anms:
+            res = _resolver(context, os.path.dirname(p))
+            _a, lines = BA.import_anm(context, p, target, res)
+            for ln in lines:
+                self.report({'INFO'}, ln)
+        for p in chores:
+            for ln in BA.import_chore(context, p, target, _resolver(context, os.path.dirname(p))):
+                self.report({'INFO'}, ln)
+        from . import tt_formats as TF
+        for p in tables:
+            t = TF.PhonemeTable.from_file(p)
+            items = [(TF.PHONEME_NAMES.get(e['phoneme'], '%016x' % e['phoneme']), e['anim'])
+                     for e in t.entries if e['anim']]
+            for ln in BA.import_anim_list(context, p, items, target,
+                                          _resolver(context, os.path.dirname(p))):
+                self.report({'INFO'}, ln)
+        for p in styles:
+            sg = TF.StyleGuide.from_file(p)
+            items, seen = [], set()
+            for name, hs in sg.entries:
+                for a_, _c in hs:
+                    if a_ and a_ not in seen:
+                        seen.add(a_)
+                        items.append((name, a_))
+            for ln in BA.import_anim_list(context, p, items, target,
+                                          _resolver(context, os.path.dirname(p))):
+                self.report({'INFO'}, ln)
 
     def _save_textures(self, objs, first_path):
         from . import texexport as TE
@@ -869,7 +929,8 @@ class TTWD2_OT_dump_json(Operator, ImportHelper):
     bl_label = "Dump to JSON"
     bl_options = {'REGISTER'}
     filename_ext = ".d3dmesh"
-    filter_glob: StringProperty(default="*.d3dmesh;*.skl", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.d3dmesh;*.skl;*.anm;*.chore;*.scene;*.style;*.ptable",
+                                options={'HIDDEN'})
     files: CollectionProperty(type=OperatorFileListElement, options={'HIDDEN', 'SKIP_SAVE'})
     directory: StringProperty(subtype='DIR_PATH', options={'HIDDEN', 'SKIP_SAVE'})
 
@@ -910,7 +971,7 @@ def menu_export(self, context):
     self.layout.operator(TTWD2_OT_convert_d3dtx.bl_idname,
                          text="Telltale .d3dtx: Season Two to Definitive Series")
     self.layout.operator(TTWD2_OT_dump_json.bl_idname,
-                         text="Telltale Definitive .d3dmesh / .skl header (.json)")
+                         text="Telltale file contents (.json): mesh, skeleton, anm, chore, scene, style, ptable")
 
 
 classes = [TTWD2_Preferences, TTWD2_OT_import, TTWD2_OT_export_mesh, TTWD2_OT_export_skl,
@@ -921,7 +982,7 @@ if hasattr(bpy.types, 'FileHandler'):
         bl_idname = "TTWD2_FH_import"
         bl_label = "Telltale TWD S2"
         bl_import_operator = "import_scene.telltale_twd2"
-        bl_file_extensions = ".d3dmesh;.skl;.prop"
+        bl_file_extensions = ".d3dmesh;.skl;.prop;.anm;.chore;.scene;.ptable;.style"
 
         @classmethod
         def poll_drop(cls, context):
@@ -931,10 +992,11 @@ if hasattr(bpy.types, 'FileHandler'):
 
 
 def register():
-    from . import blender_material, blender_uv, blender_prop
+    from . import blender_material, blender_uv, blender_prop, blender_states
     blender_material.register()
     blender_uv.register()
     blender_prop.register()
+    blender_states.register()
     for c in classes:
         bpy.utils.register_class(c)
     bpy.types.TOPBAR_MT_file_import.append(menu_import)
@@ -946,7 +1008,8 @@ def unregister():
     bpy.types.TOPBAR_MT_file_import.remove(menu_import)
     for c in reversed(classes):
         bpy.utils.unregister_class(c)
-    from . import blender_material, blender_uv, blender_prop
+    from . import blender_material, blender_uv, blender_prop, blender_states
+    blender_states.unregister()
     blender_prop.unregister()
     blender_uv.unregister()
     blender_material.unregister()

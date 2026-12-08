@@ -151,10 +151,13 @@ def _materialdata_hex(v):
 
 def _type_enum_items():
     # T3MaterialData can't be typed in: it comes from the game's materials
-    return [(t, t, '') for t in P.type_names() if P._TYPES[t][0] != 'materialdata']
+    return [(t, t, '') for t in P.type_names()
+            if P._TYPES[t][0] not in ('materialdata', 'propsetmap')]
 
 
 _TYPE_ITEMS = _type_enum_items()
+# game data shown read-only: Definitive Series material data, character States
+_READ_ONLY_KINDS = ('materialdata', 'propsetmap')
 
 
 class TTWD2_PropListItem(bpy.types.PropertyGroup):
@@ -275,6 +278,13 @@ def store_propertyset(obj, ps, names, source_path=''):
             elif k == 'animorchore':
                 it.v_text = name_of(v[0], names)
                 it.v_text2 = name_of(v[1], names)
+            elif k == 'propsetmap':
+                # character states (name -> overrides): kept whole, summarised
+                from .binio import Writer
+                w = Writer()
+                P._write_value(w, q.type_name, v)
+                it.v_text = w.bytes().hex()
+                it.v_text2 = '%d state(s): %s' % (len(v), ', '.join(s.name for s in v))
             elif k == 'materialdata':
                 # Definitive Series material: kept whole (names, shader data)
                 it.v_text = _materialdata_hex(v)
@@ -359,7 +369,7 @@ def build_propertyset(obj, notes=None):
             v = [int(x.value) for x in it.v_list if x.value.strip()]
         elif k == 'animorchore':
             v = [_h(it.v_text, 'Handle<Animation>', nm), _h(it.v_text2, 'Handle<Chore>', nm)]
-        elif k == 'materialdata':
+        elif k in ('materialdata', 'propsetmap'):
             from .binio import Reader
             v = P._read_value(Reader(bytes.fromhex(it.v_text), 0), tn)
         else:
@@ -772,11 +782,18 @@ class TTWD2_OT_prop_set_type(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         o = _prop_owner(context)
-        return o is not None and _active_item(o) is not None
+        it = _active_item(o) if o is not None else None
+        if it is None:
+            return False
+        if it.kind in _READ_ONLY_KINDS:
+            cls.poll_message_set('%s values are kept as they are and cannot change type'
+                                 % it.type_name)
+            return False
+        return True
 
     def invoke(self, context, event):
         it = _active_item(_prop_owner(context))
-        if it.type_name in P._TYPES:
+        if it.type_name in {t for t, _n, _d in _TYPE_ITEMS}:
             self.type_name = it.type_name
         return context.window_manager.invoke_props_dialog(self)
 
@@ -856,6 +873,360 @@ class TTWD2_OT_prop_sync(bpy.types.Operator):
             self.report({'WARNING'}, t)
         self.report({'INFO'}, 'Updated %d reference(s)' % n)
         return {'FINISHED'}
+
+
+def _material_items(self, context):
+    out = [('', '(choose a material)', '')]
+    for m in bpy.data.materials:
+        if 'tt_tds_material' in m:
+            out.append((m.name, m.name, 'Definitive Series material from a mesh'))
+    return out
+
+
+def merge_material(target, source, mode='MERGE', overwrite=False):
+    """Copies a material PropertySet into another. mode 'DATA': the T3MaterialData only;
+    'MERGE': every property (material data, texture slots, switches, values). A key the
+    target already has is replaced only with overwrite. Returns (added, replaced, kept)."""
+    added = replaced = kept = 0
+    groups = {th: props for th, props in target.groups}
+    for th, props in source.groups:
+        for q in props:
+            if mode == 'DATA' and q.type_name != 'T3MaterialData':
+                continue
+            hit = None
+            for tth, tprops in target.groups:
+                for i, tq in enumerate(tprops):
+                    if tq.key == q.key:
+                        hit = (tth, tprops, i)
+                        break
+                if hit:
+                    break
+            if hit is not None:
+                if not overwrite:
+                    kept += 1
+                    continue
+                tth, tprops, i = hit
+                if tth == th:
+                    tprops[i] = q
+                else:                                   # type changes: move to its group
+                    del tprops[i]
+                    groups.setdefault(th, None)
+                    if groups[th] is None:
+                        groups[th] = []
+                        target.groups.append((th, groups[th]))
+                    groups[th].append(q)
+                replaced += 1
+                continue
+            if groups.get(th) is None:
+                groups[th] = []
+                target.groups.append((th, groups[th]))
+            groups[th].append(q)
+            added += 1
+    target.groups = [(th, props) for th, props in target.groups if props]
+    return added, replaced, kept
+
+
+class TTWD2_OT_prop_material(bpy.types.Operator):
+    """Add a Definitive Series T3MaterialData to this .prop, or merge a whole material
+    (material data, texture slots, switches, values) into it, from a material .prop file
+    or a material imported from a Definitive Series mesh"""
+    bl_idname = 'object.ttwd2_prop_material'
+    bl_label = 'Add / Merge Material Data'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    mode: EnumProperty(
+        name='Mode',
+        items=[('DATA', 'Add T3MaterialData', 'Copy only the material data (shader, '
+                                              'parameter names)'),
+               ('MERGE', 'Merge material', 'Copy every property of the material: material '
+                                           'data, textures, switches, values')],
+        default='MERGE')
+    source: EnumProperty(
+        name='From',
+        items=[('FILE', 'Material .prop file', ''),
+               ('MATERIAL', 'Blender material', 'A material imported from a Definitive '
+                                                 'Series mesh')],
+        default='FILE')
+    filepath: StringProperty(name='Material .prop', subtype='FILE_PATH')
+    material: EnumProperty(name='Material', items=_material_items)
+    overwrite: BoolProperty(
+        name='Replace existing', default=False,
+        description='Properties this .prop already has are replaced (otherwise kept)')
+    rename: BoolProperty(
+        name="Rename to this .prop", default=True,
+        description="Give the material data this .prop's name (its runtime parameter names "
+                    "follow, e.g. '<name> - Diffuse Texture'), as the game expects of a "
+                    "material .prop. Off: keep the source material's identity")
+
+    @classmethod
+    def poll(cls, context):
+        return _prop_owner(context) is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=420)
+
+    def draw(self, context):
+        lay = self.layout
+        lay.prop(self, 'mode', expand=True)
+        lay.prop(self, 'source', expand=True)
+        if self.source == 'FILE':
+            lay.prop(self, 'filepath')
+        else:
+            lay.prop(self, 'material')
+        lay.prop(self, 'overwrite')
+        lay.prop(self, 'rename')
+
+    def _source_set(self):
+        from . import tds_material as TM
+        if self.source == 'FILE':
+            path = bpy.path.abspath(self.filepath)
+            if not os.path.isfile(path):
+                raise ValueError('Choose a material .prop file')
+            return P.PropertySet.from_file(path), os.path.splitext(os.path.basename(path))[0]
+        m = bpy.data.materials.get(self.material)
+        if m is None or 'tt_tds_material' not in m:
+            raise ValueError('Choose a material imported from a Definitive Series mesh')
+        name = m.name.rsplit('.', 1)[0] if m.name.rsplit('.', 1)[-1].isdigit() else m.name
+        ps = P.PropertySet.from_body(bytes.fromhex(m['tt_tds_material']))
+        # a mesh's embedded copy: undo the mesh's name prefix, as its own .prop file has it
+        return TM.to_prop_file(ps, name), name
+
+    def execute(self, context):
+        from . import tds_material as TM
+        o = _prop_owner(context)
+        notes = []
+        try:
+            src, src_name = self._source_set()
+            if src.material_data() is None:
+                raise ValueError('%s has no T3MaterialData (not a Definitive Series material)'
+                                 % src_name)
+            target_name = os.path.splitext(o.get('tt_prop_name', '') or o.name)[0]
+            if self.rename and target_name and target_name != src_name:
+                TM.retarget(src, target_name, notes=notes)
+            ps = build_propertyset(o, notes)
+        except Exception as ex:
+            self.report({'ERROR'}, str(ex))
+            return {'CANCELLED'}
+        empty = not any(props for _t, props in ps.groups)
+        if empty:
+            # a new / empty .prop becomes a material .prop: version 2, the material header
+            ps.version, ps.flags = src.version, src.flags
+            ps.header = src.header or P.MATERIAL_HEADER
+            ps.parents = list(src.parents)
+        elif ps.version < 2:
+            notes.append('This is a version-1 (character) .prop; material data normally lives '
+                         'in its own material .prop (version 2), which the game loads for the '
+                         'mesh')
+        added, replaced, kept = merge_material(ps, src, self.mode, self.overwrite)
+        meta = json.loads(o['tt_prop_meta'])
+        store_propertyset(o, ps, build_name_map(os.path.dirname(meta.get('source', '')) or None),
+                          meta.get('source', ''))
+        for t in notes:
+            self.report({'WARNING'}, t)
+        self.report({'INFO'}, '%s from %s: %d added, %d replaced, %d kept%s' % (
+            'Material data' if self.mode == 'DATA' else 'Material', src_name, added, replaced,
+            kept, (' (renamed to %s)' % target_name) if self.rename and target_name != src_name
+            else ''))
+        return {'FINISHED'}
+
+
+TEXTURE_SLOTS = [('Material - Diffuse Texture', 'Diffuse', ''),
+                 ('Material - Normal Map Texture', 'Normal Map', ''),
+                 ('Material - Detail Texture', 'Detail (Ink)', ''),
+                 ('Material - Specular Map Texture', 'Specular Map', ''),
+                 ('Material - Ink Texture', 'Ink', ''),
+                 ('OTHER', 'Other key…', 'Type the property name')]
+# switch turned on with a texture slot
+USE_SWITCH = {'Material - Specular Map Texture': 'Material - Use Specular Map'}
+EMPTY_TEXTURE = 0x2ed7496ad9087e6d          # an empty Handle<T3Texture> slot
+# Season Two Blender material slots -> Definitive Series keys
+S2_SLOT_KEYS = {0: 'Material - Diffuse Texture', 2: 'Material - Normal Map Texture',
+                4: 'Material - Detail Texture'}
+
+
+def _texture_props_of_material(m):
+    """[(key hash, texture hash)] of a Blender material: its Definitive Series material's
+    Handle<T3Texture> slots, else its Season Two slots (diffuse / normal / detail)."""
+    if 'tt_tds_material' in m:
+        ps = P.PropertySet.from_body(bytes.fromhex(m['tt_tds_material']))
+        return [(q.key, q.value) for q in ps.all_props() if q.type_name == 'Handle<T3Texture>']
+    p = getattr(m, 'ttwd2', None)
+    out = []
+    if p is not None and p.is_telltale:
+        for i, key in S2_SLOT_KEYS.items():
+            name = getattr(p, 'tex%d' % i)
+            if name:
+                out.append((crc64(key), crc64(with_ext(name, 'Handle<T3Texture>'))))
+    return out
+
+
+def set_texture(ps, key_hash, tex_hash, overwrite=True):
+    """Sets a Handle<T3Texture> property; returns 'added' / 'replaced' / 'kept'."""
+    th = crc64('Handle<T3Texture>')
+    for t, props in ps.groups:
+        for q in props:
+            if q.key == key_hash:
+                if not overwrite and q.value != EMPTY_TEXTURE:
+                    return 'kept'
+                if q.type_name != 'Handle<T3Texture>':
+                    props.remove(q)
+                    break
+                q.value = tex_hash
+                return 'replaced'
+    grp = next((props for t, props in ps.groups if t == th), None)
+    if grp is None:
+        grp = []
+        ps.groups.append((th, grp))
+    grp.append(P.Prop(key_hash, 'Handle<T3Texture>', tex_hash))
+    ps.groups = [(t, props) for t, props in ps.groups if props]
+    return 'added'
+
+
+def _set_switch(ps, key_name, value=True):
+    k = crc64(key_name)
+    for t, props in ps.groups:
+        for q in props:
+            if q.key == k and q.type_name == 'bool':
+                q.value = value
+                return True
+    return False
+
+
+class TTWD2_OT_prop_texture(bpy.types.Operator):
+    """Add a texture (Handle<T3Texture>) to a slot of this .prop, or merge every texture slot
+    of a material .prop file or a Blender material into it"""
+    bl_idname = 'object.ttwd2_prop_texture'
+    bl_label = 'Add / Merge Textures'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    mode: EnumProperty(
+        name='Mode',
+        items=[('ADD', 'Add texture', 'Set one texture slot'),
+               ('MERGE', 'Merge textures', 'Copy every texture slot of another material')],
+        default='ADD')
+    slot: EnumProperty(name='Slot', items=TEXTURE_SLOTS)
+    other_key: StringProperty(name='Property name',
+                              description="e.g. 'Material - Emission Texture', or a 16-digit hash")
+    texture: StringProperty(
+        name='Texture', subtype='FILE_PATH',
+        description='A .d3dtx file, or a texture name (extension optional) / 16-digit hash. '
+                    'Empty: clear the slot')
+    copy_file: BoolProperty(
+        name='Copy texture next to the .prop', default=True,
+        description='Copy the .d3dtx next to the .prop (a Season Two texture is converted to '
+                    'the Definitive Series format for a material .prop)')
+    source: EnumProperty(
+        name='From',
+        items=[('FILE', 'Material .prop file', ''), ('MATERIAL', 'Blender material', '')],
+        default='FILE')
+    filepath: StringProperty(name='Material .prop', subtype='FILE_PATH')
+    material: EnumProperty(name='Material', items=lambda s, c: [('', '(choose a material)', '')]
+                           + [(m.name, m.name, '') for m in bpy.data.materials
+                              if 'tt_tds_material' in m or
+                              (getattr(m, 'ttwd2', None) and m.ttwd2.is_telltale)])
+    overwrite: BoolProperty(
+        name='Replace existing', default=True,
+        description='Replace textures already in the slot (empty slots are always filled)')
+
+    @classmethod
+    def poll(cls, context):
+        return _prop_owner(context) is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=440)
+
+    def draw(self, context):
+        lay = self.layout
+        lay.prop(self, 'mode', expand=True)
+        if self.mode == 'ADD':
+            lay.prop(self, 'slot')
+            if self.slot == 'OTHER':
+                lay.prop(self, 'other_key')
+            lay.prop(self, 'texture')
+            lay.prop(self, 'copy_file')
+        else:
+            lay.prop(self, 'source', expand=True)
+            lay.prop(self, 'filepath' if self.source == 'FILE' else 'material')
+        lay.prop(self, 'overwrite')
+
+    def execute(self, context):
+        o = _prop_owner(context)
+        notes = []
+        ps = build_propertyset(o, notes)
+        meta = json.loads(o['tt_prop_meta'])
+        prop_dir = os.path.dirname(meta.get('source', '') or '')
+        counts = {'added': 0, 'replaced': 0, 'kept': 0}
+        if self.mode == 'ADD':
+            key = self.slot if self.slot != 'OTHER' else self.other_key.strip()
+            if not key:
+                self.report({'ERROR'}, 'Type the property name of the slot')
+                return {'CANCELLED'}
+            is_hex = len(key) == 16 and all(c in '0123456789abcdefABCDEF' for c in key)
+            khash = int(key, 16) if is_hex else crc64(key)
+            if not is_hex and khash not in KEY_NAMES:
+                learn_key_name(key)
+            text = self.texture.strip()
+            path = bpy.path.abspath(text) if text else ''
+            if text and os.path.isfile(path):
+                name = os.path.basename(path)
+                if self.copy_file and prop_dir and os.path.isdir(prop_dir):
+                    try:
+                        name = os.path.basename(self._copy(path, prop_dir, ps.version >= 2))
+                    except Exception as ex:
+                        notes.append('Texture not copied: %s' % ex)
+                elif self.copy_file:
+                    notes.append('The .prop has no folder yet (export it first): texture not '
+                                 'copied')
+                thash = crc64(name)
+            elif text:
+                thash = hash_of(text, 'Handle<T3Texture>')
+            else:
+                thash = EMPTY_TEXTURE
+            counts[set_texture(ps, khash, thash, self.overwrite)] += 1
+            if thash != EMPTY_TEXTURE and key in USE_SWITCH and \
+                    _set_switch(ps, USE_SWITCH[key], True):
+                notes.append("'%s' turned on" % USE_SWITCH[key])
+        else:
+            try:
+                if self.source == 'FILE':
+                    src = P.PropertySet.from_file(bpy.path.abspath(self.filepath))
+                    pairs = [(q.key, q.value) for q in src.all_props()
+                             if q.type_name == 'Handle<T3Texture>']
+                else:
+                    m = bpy.data.materials.get(self.material)
+                    if m is None:
+                        raise ValueError('Choose a material')
+                    pairs = _texture_props_of_material(m)
+            except Exception as ex:
+                self.report({'ERROR'}, str(ex))
+                return {'CANCELLED'}
+            if not pairs:
+                self.report({'ERROR'}, 'The source has no texture slots')
+                return {'CANCELLED'}
+            for k, v in pairs:
+                counts[set_texture(ps, k, v, self.overwrite)] += 1
+                name = KEY_NAMES.get(k, '')
+                if v != EMPTY_TEXTURE and name in USE_SWITCH:
+                    _set_switch(ps, USE_SWITCH[name], True)
+        store_propertyset(o, ps, build_name_map(prop_dir or None), meta.get('source', ''))
+        for t in notes:
+            self.report({'WARNING'}, t)
+        self.report({'INFO'}, 'Textures: %(added)d added, %(replaced)d replaced, '
+                              '%(kept)d kept' % counts)
+        return {'FINISHED'}
+
+    @staticmethod
+    def _copy(path, folder, definitive):
+        """Puts the texture in the .prop's folder; returns its new path."""
+        import shutil
+        from . import tds_texture as TT
+        dst = os.path.join(folder, os.path.basename(path))
+        if os.path.abspath(dst) == os.path.abspath(path):
+            return dst
+        if definitive and TT.is_season2_texture(path):
+            return TT.convert_file(path, folder)[0]
+        shutil.copyfile(path, dst)
+        return dst
 
 
 class TTWD2_OT_prop_export(bpy.types.Operator):
@@ -970,7 +1341,7 @@ def _value_summary(it):
         return '(%s)' % ', '.join('%g' % round(c, 4) for c in list(it.v_vec)[:_vec_len(it.type_name)])
     if k == 'animorchore':
         return ' / '.join(x for x in (it.v_text, it.v_text2) if x) or '-'
-    if k == 'materialdata':
+    if k in ('materialdata', 'propsetmap'):
         return it.v_text2
     if k.endswith('list'):
         return '%d item(s)' % len(it.v_list)
@@ -1037,6 +1408,9 @@ def _draw_value(col, it, idx):
     elif k == 'animorchore':
         col.prop(it, 'v_text', text='Animation')
         col.prop(it, 'v_text2', text='Chore')
+    elif k == 'propsetmap':
+        col.label(text=it.v_text2, icon='PRESET')
+        col.label(text='Preview them in the Telltale States panel; kept as they are on export.')
     elif k == 'materialdata':
         col.label(text=it.v_text2, icon='MATERIAL')
         col.label(text='Compiled shader data: kept as it is (not editable).')
@@ -1095,6 +1469,9 @@ class TTWD2_PT_prop(bpy.types.Panel):
         row = lay.row(align=True)
         row.operator(TTWD2_OT_prop_sync.bl_idname, icon='FILE_REFRESH')
         row.operator(TTWD2_OT_prop_export.bl_idname, text='Export .prop', icon='EXPORT')
+        row = lay.row(align=True)
+        row.operator(TTWD2_OT_prop_material.bl_idname, icon='MATERIAL')
+        row.operator(TTWD2_OT_prop_texture.bl_idname, icon='TEXTURE')
 
         row = lay.row()
         row.template_list(TTWD2_UL_props.bl_idname, '', o, 'ttwd2_props', o, 'ttwd2_props_index',
@@ -1131,6 +1508,7 @@ classes = (TTWD2_PropListItem, TTWD2_PropItem, TTWD2_UL_props, TTWD2_OT_prop_new
            TTWD2_OT_prop_add, TTWD2_OT_prop_remove, TTWD2_OT_prop_duplicate, TTWD2_OT_prop_move,
            TTWD2_OT_prop_rename, TTWD2_OT_prop_identify, TTWD2_OT_prop_set_type,
            TTWD2_OT_prop_parent_edit, TTWD2_OT_prop_list_edit, TTWD2_OT_prop_sync,
+           TTWD2_OT_prop_material, TTWD2_OT_prop_texture,
            TTWD2_OT_prop_export, TTWD2_PT_prop)
 
 

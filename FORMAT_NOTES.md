@@ -151,6 +151,25 @@ and for materials `Material - Diffuse Texture`, `Material - Normal Map Texture`,
 `Material - Specular Map Texture`, `Material - Ink Texture`, `Material - Use Specular Map`, `Material - Use Gloss
 Map`, `Material - Enlighten Precompute`. Character props have the parent `character.prop`.
 
+### Character states (`States`)
+
+Character props carry a property **`States`** of type `Map<String,PropertySet,less<String>>`: u32 count, then per
+entry a String (u32 length + characters) and a nested PropertySet (u32 version 2, u32 flags, block of parents and type
+groups). `sk54_kenny203.prop` (Definitive Series):
+
+| State | Override key (type Handle<T3Texture>) | Texture |
+|---|---|---|
+| `bloody` | `sk54_kenny202_body - Diffuse Texture` (`7cc26ed2f9a7e88a`) | `sk54_kenny203_bodyCarverBlood.d3dtx` |
+| `guts` | `sk54_kenny202_body - Diffuse Texture` | `sk54_kenny203_bodyGuts.d3dtx` |
+| `headDamageA` | `sk54_kenny202_head - Diffuse Texture` (`3f3b854f737437af`) | `sk54_kenny203_headOrbitDamageA.d3dtx` |
+| `headDamageB` | `sk54_kenny202_head - Diffuse Texture` | `6f656c8ef1644850` (not resolved) |
+
+The override key is the **runtime name** of a material parameter: `sk54_kenny202_body.prop`'s T3MaterialData maps
+`Material - Diffuse Texture` (`8648fa82d1dbee1a`) to `7cc26ed2f9a7e88a`. So a state replaces the texture of one slot of
+an existing material while the agent is in it, with no change to the mesh. The game's scripts switch states; the
+compiled `Episode.lua` of 203 sets a `Current State` property (to `beatUpCarver`) with `AgentSetProperty`, and swaps
+whole meshes with `Mesh <name> - Visible` properties (`sk54_kenny203_head` / `sk54_kenny203_headBandaged`).
+
 ## Definitive Series mesh (.d3dmesh, mesh version 55)
 
 Field names below are the engine's (`TelltaleD3DMeshHeaderV55`, `T3MeshLOD`, `T3MeshBatch`, `T3MeshMaterial`,
@@ -361,6 +380,118 @@ numpy (Blender has no Pillow).
 | texture indices per set + 140 material bytes | embedded material `.prop` copies |
 | ink black on white, 8-bit | ink white on black, DXT5 |
 
+## Animations (.anm, Animation version 5)
+
+Default section (`Animation::SerializeAsync`):
+
+| Field | Layout |
+|---|---|
+| mVersion, mFlags, mName, mLength, mAdditiveMask | u32 5, u32, u64 (crc64 of the file name), f32 seconds, f32 |
+| mToolProps | char `'0'` |
+| | u32 block size, u32 number of value interfaces, u32 value data buffer size, u32 number of value types |
+| value types | per type: u64 type CRC, u16 count, u16 version |
+| values | each interface's data, grouped by type in the order above |
+| | u32 mFlags per interface, u16 (names follow), u64 name per interface |
+
+`sk54_idle_kenny200` has one `CompressedSkeletonPoseKeys2` (type `59d13f814fd13b69`, every animated body bone) and
+three `KeyframedValue<Transform>`.
+
+**KeyframedValue<T>**: block (AnimatedValueInterface: block (u64 bone name CRC, u32 flags)), mMinVal, mMaxVal, block
+DCArray of samples: f32 mTime, char mbInterpolateToNextKey, u32 mTangentMode (1 stepped, 2 knot, 3 smooth, 4 flat), T
+mValue. A Transform is a block of 32: quaternion (x, y, z, w), Vector3. Values are the bone's local (parent-relative)
+transform.
+
+**CompressedSkeletonPoseKeys2**: u32 data size, then:
+
+| Offset | Content |
+|---|---|
+| 0 | 6 x Vector3: min / range of delta translations, delta rotations, absolute translations |
+| 72 | f32 time range (2184.5 = 65535 / 30), i32 bone count, i32 sample data size, 4 bytes |
+| 88 | 8 bytes |
+| 96 | packed samples (u32 words), sample data size bytes |
+| | bone count x u64 bone name CRC |
+| | one u32 per key to the end, in time order |
+
+Key word: bit 31 delta, bit 30 rotation (else translation), bits 28-29 the dropped quaternion component
+(0 = w, 1 = x, 2 = y, 3 = z), bits 16-27 bone, bits 0-15 time (x range / 65535 seconds). Samples are taken from one
+shared stream in batches of four per kind: delta translation and delta rotation 4 words (10-11-11 bits), absolute
+translation and absolute rotation 8 words (20-22-22 bits, the high bits in the second four). Ranges are scaled by
+1/1023, 1/2047, 1/2047 (deltas) and 1/(2^20 - 1), 1/(2^22 - 1), 1/(2^22 - 1) (absolute); absolute rotation components
+are `value x sqrt(2) / (2^n - 1) - 1/sqrt(2)` with the dropped one rebuilt as `sqrt(1 - x^2 - y^2 - z^2)` (the
+"smallest three"). Delta translations add to the bone's previous key; delta rotations apply as previous x delta.
+**Translations are in units of the bone's rest length** (multiply by the length of the skeleton's local position).
+
+Checked against `sk54_kenny202.skl`: every animated bone is in the skeleton; frame 0 of the idle equals the rest pose
+on the bones it does not move (arms and shoulders differ: idle vs T-pose); key-to-key rotation steps are at most
+0.026. Decoding follows TelltaleChimera (Asil Zogby, MIT); its component swizzle for absolute rotations and its delta
+order were found wrong here and corrected by key-to-key continuity.
+
+## Chores (.chore)
+
+`Chore` members, as serialized (non-intrinsic values in blocks):
+
+| Field | Layout |
+|---|---|
+| mName | String block (`sk54_idle_kenny200AngryA.chore`) |
+| mFlags, mLength, mNumResources, mNumAgents | u32, f32 seconds, i32, i32 |
+| mEditorProps | block PropertySet |
+| mChoreSceneFile | String block (`adv_skunkapeShipBridge.scene`) |
+| mRenderDelay | i32 |
+| mSynchronizedToLocalization, mDependencies | blocks |
+| mToolProps | char |
+| mWalkPaths | block Map |
+| resources | mNumResources x ChoreResource |
+| agents | mNumAgents x ChoreAgent |
+
+**ChoreResource**: i32 mVersion (2), Symbol mResName, f32 mResLength, i32 mPriority, Flags mFlags, String
+mResourceGroup, block Handle mhObject (u64 file name CRC, u64 type CRC: Animation `774cfa08ca715d06`, Chore
+`72b05ee52ab65857`, Procedural_LookAt `bc6b9f28cc33a947`), block Animation mControlAnimation (an Animation as above:
+the resource's contribution / time curves as KeyframedValue<float>), block DCArray<Block> mBlocks (f32 mStartTime, f32
+mEndTime, char mbLoopingBlock, f32 mScale), 8 chars (mbNoPose, mbEmbedded, mbEnabled, mbIsAgentResource,
+mbViewGraphs, mbViewEmptyGraphs, mbViewProperties, mbViewResourceGroups), block PropertySet mResourceProperties, block
+Map mResourceGroupInclude, block AutoActStatus. An embedded resource (mbEmbedded) is followed by its object's type CRC
+and data (a Procedural_LookAt: 8 more bytes).
+
+**ChoreAgent**: String mAgentName, Flags, block DCArray<int> mResources (indices into the resources), block
+Attachment, block ActorAgentBinding, block Rule.
+
+In the sample: resource 0 is the chore itself, resource 1 the agent (`crc64("Kenny")`), resource 2 the animation
+`sk54_idle_kenny200AngryA.anm` (0.7 s), resource 3 a look-at; agents `Kenny` (all four) and `obj_lookAtKenny`.
+
+## Scenes (.scene)
+
+char ('0'), String mName, block DCArray<HandleLock<Scene>> mReferencedScenes (u64 name, u64 type), block: u32 agent
+count, then per agent String mAgentName + block PropertySet mAgentSceneProps (version-2 layout, as `.prop`).
+
+The PropertySet's parents name the agent's property file: its own `<agent>.prop` for objects (78 of 408 in the
+sample), `module_camera.prop` / `module_env_light.prop` and other module files for cameras and lights, a character
+`.prop` for characters. Placement is under fixed keys:
+
+| Key | CRC | Value |
+|---|---|---|
+| Scene: Location Info | `cdab21b527f20135` | String block attached agent, Symbol attached node, block Transform (quaternion x y z w, position) |
+| Scene Start Visibility | `2aa2de83fb51649c` | bool |
+| Scene Transient | `c120b5e7442846da` | bool |
+| Scene Start Pos / Rot | `a1fb3b4404d8c439` / `53f29be330d2d613` | Vector3 / Quaternion (not in this scene) |
+
+The rest are engine settings (light environments, cameras, render masks …) in types such as LocationInfo, Color and
+enums; in PropertySets these are not uniformly block-wrapped (LocationInfo is a String block, a raw Symbol and a
+Transform block; Color is four raw floats), so they are not decoded generically.
+
+## Style guides (.style)
+
+`StyleGuide` (UID generator, overridable-property owner, mDefPaletteClassID, mbGeneratesLookAts, mFlags, …) followed by
+its `ActingPaletteClass`es: name, palettes (each with ActingResources), accent palettes and palette groups (idle,
+talking idle, mumble mouth, transitions in / out). Overridable-property owner blocks carry the flag `0xBEEFF00D`. The
+add-on reads the file as the ordered named entries (String blocks) and the `AnimOrChore` blocks (block 28 = block 12
+Handle<Animation> + block 12 Handle<Chore>) that follow each; `KENNY-BODY.style` gives 88 entries (`sit`, `Default`,
+`handsHips`, `leanRight`, `crouch`, `kneel`, `sitCouch` …).
+
+## Phoneme tables (.ptable)
+
+String mName, f32 mContributionScaler, block Map<Symbol, PhonemeEntry>: u32 count, per entry Symbol phoneme (crc64 of
+its name, e.g. `EE`), AnimOrChore mAnimation, f32 mContributionScalar, f32 mTimeScalar. `sk54_kenny202.ptable` has 12.
+
 ## Still unknown
 
 - The prefix a mesh adds to material names, and the 13 characters of the runtime-properties name (handled by the
@@ -369,5 +500,11 @@ numpy (Blender has no Pillow).
   the occlusion-data layout (no sample has it). Season Two: the four unknown texture slots and two unknown bools.
 - The bounding-sphere algorithm (the add-on uses box centre + farthest vertex).
 - Whether either game reads UV2 / UV4.
+- Animations: the 8 bytes after the CompressedSkeletonPoseKeys2 header, the game's key interpolation, Season Two
+  (MSV5) animations (not sampled), and value types other than CompressedSkeletonPoseKeys2 / KeyframedValue.
+- Which script or chore switches Kenny to `guts` / `bloody` / `headDamage*` (not in 203's `Episode.lua`).
+- Scenes: most agent property types; which `module_*.prop` the other parent CRCs are.
+- Style guides: palette weights, ranges, flags and transition maps. Phoneme names other than those that match a
+  guess (`EE` …).
 - Meshes with more than one LOD were not seen; only LOD 0 is exported. Positions in UN10x3_UN2 (with
   mPositionWScale) are decoded from the headers but untested.

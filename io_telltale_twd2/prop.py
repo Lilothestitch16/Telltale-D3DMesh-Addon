@@ -30,6 +30,9 @@ Value encodings seen in TWD S2 character props:
   Handle<T>       u64 hash(file name), e.g. Handle<D3DMesh> -> crc64("sk54_kenny202.d3dmesh")
   AnimOrChore     block Handle<Animation> + block Handle<Chore>  (each: u32 12 + u64)
   DCArray<Handle<T>>  u32 count + count x u64   (e.g. 'D3D Mesh List': head/body variants)
+  Map<String,PropertySet,less<String>>  u32 count, count x (String name, nested PropertySet:
+                  u32 version 2, u32 flags, block(u32 parent count, parents, u32 type count,
+                  type groups)). Character props use it as 'States' (see StateSet).
 Type and key names are CRC-64 hashes; unknown value types stop structured parsing and the
 rest of the property block is kept as raw bytes so the file still round-trips exactly.
 """
@@ -73,6 +76,10 @@ for _r in _RESOURCE_TYPES:
     _TYPES['Handle<%s>' % _r] = ('handle', 8)
     _TYPES['DCArray<Handle<%s>>' % _r] = ('handlelist', None)
 _TYPES['DCArray<Symbol>'] = ('symbollist', None)
+# 'States' in character props (e.g. sk54_kenny203.prop): state name -> a small PropertySet of
+# overrides applied while the agent is in that state, e.g. 'guts' ->
+# {'sk54_kenny202_body - Diffuse Texture': Handle<T3Texture> sk54_kenny203_bodyGuts.d3dtx}
+_TYPES['Map<String,PropertySet,less<String>>'] = ('propsetmap', None)
 _TYPES['DCArray<String>'] = ('stringlist', None)
 _TYPES['DCArray<float>'] = ('floatlist', None)
 _TYPES['DCArray<int>'] = ('intlist', None)
@@ -82,7 +89,7 @@ HASH_BY_TYPE = {name: crc64(name) for name in _TYPES}
 
 # Property names recovered so far (the rest are shown as hashes; users can add more in the
 # editor, which saves them to PropKeys.txt)
-KNOWN_KEYS = ['D3D Mesh', 'D3D Mesh List', 'Skeleton File', 'Phoneme Table', 'Extents Max',
+KNOWN_KEYS = ['D3D Mesh', 'D3D Mesh List', 'Skeleton File', 'States', 'Current State', 'Phoneme Table', 'Extents Max',
               'Extents Min',
               # Definitive Series materials
               'Material - Diffuse Texture', 'Material - Normal Map Texture',
@@ -144,6 +151,38 @@ class MaterialData:
         return m
 
 
+class StateSet:
+    """One entry of a Map<String, PropertySet>: a name and its nested PropertySet, kept as
+    the exact bytes (written back unchanged) with its properties decoded where the types are
+    known: overrides = [(type name or hash, key hash, value)]."""
+
+    def __init__(self, name, raw):
+        self.name = name
+        self.raw = raw
+        self.parents = []
+        self.overrides = []
+        try:
+            r = Reader(raw, 0)
+            r.u32()
+            r.u32()
+            bend = r.p + r.u32()
+            self.parents = [r.u64() for _ in range(r.u32())]
+            for _ in range(r.u32()):
+                th = r.u64()
+                tname = TYPE_BY_HASH.get(th)
+                n = r.u32()
+                if tname is None:
+                    break
+                for _ in range(n):
+                    k = r.u64()
+                    self.overrides.append((tname, k, _read_value(r, tname)))
+        except Exception:
+            pass
+
+    def __repr__(self):
+        return 'StateSet(%r, %d overrides)' % (self.name, len(self.overrides))
+
+
 class Prop:
     """One property: key hash, type name (or None if unknown), python value."""
 
@@ -189,6 +228,16 @@ def _read_value(r, type_name):
         c = r.block()
         return [struct.unpack_from('<Q', a, 0)[0] if len(a) >= 8 else 0,
                 struct.unpack_from('<Q', c, 0)[0] if len(c) >= 8 else 0]
+    if kind == 'propsetmap':
+        out = []
+        for _ in range(r.u32()):
+            name = r.string()
+            start = r.p
+            r.u32()                                  # version
+            r.u32()                                  # flags
+            r.p += r.peek_u32()                      # block
+            out.append(StateSet(name, bytes(r.d[start:r.p])))
+        return out
     if kind == 'materialdata':
         v = MaterialData()
         v.name, v.runtime_name, v.legacy_texture, v.legacy_blend = [r.u64() for _ in range(4)]
@@ -238,6 +287,11 @@ def _write_value(w, type_name, v):
     elif kind == 'animorchore':
         w.block(struct.pack('<Q', int(v[0])))
         w.block(struct.pack('<Q', int(v[1])))
+    elif kind == 'propsetmap':
+        w.u32(len(v))
+        for st in v:
+            w.string(st.name)
+            w.raw(st.raw)
     elif kind == 'materialdata':
         for x in (v.name, v.runtime_name, v.legacy_texture, v.legacy_blend):
             w.u64(x)
