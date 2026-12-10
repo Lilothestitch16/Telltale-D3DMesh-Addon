@@ -27,7 +27,7 @@ Package: `io_telltale_twd2.zip` (Blender 4.2+, developed and tested against Blen
    - **Import → Telltale TWD S2 / Definitive Series (.d3dmesh/.skl/.prop)** – meshes, skeletons, characters
    - **Export → Telltale TWD S2 / Definitive Mesh (.d3dmesh)**
    - **Export → Telltale TWD S2 / Definitive Skeleton (.skl)**
-   - **Export → Telltale TWD S2 Properties (.prop)**
+   - **Export → Telltale TWD S2 / Definitive Series Properties (.prop)**
    - **Export → Telltale .d3dtx: Season Two to Definitive Series** – the texture converter
 
 `.d3dmesh`, `.skl` and `.prop` files can also be dragged into the 3D view.
